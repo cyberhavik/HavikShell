@@ -1,0 +1,838 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# appimage — Universal Manual AppImage Manager for Fedora Linux (x86_64 / GNOME)
+# ==============================================================================
+# Professional, safe, reliable manual installer and updater for ANY AppImage.
+# Detects whether the application is already present:
+#   - If present: safely creates a backup and updates the application atomically.
+#   - If not present: performs a complete installation with desktop entry,
+#     high-resolution icons, CLI launcher in PATH, and database refresh.
+# ==============================================================================
+
+set -euo pipefail
+
+# ------------------------------------------------------------------------------
+# Global Paths & Constants
+# ------------------------------------------------------------------------------
+readonly OPT_BASE_DIR="${HOME}/.local/opt"
+readonly BIN_DIR="${HOME}/.local/bin"
+readonly DESKTOP_DIR="${HOME}/.local/share/applications"
+readonly ICONS_BASE_DIR="${HOME}/.local/share/icons/hicolor"
+readonly TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+
+# Color output helpers
+BOLD=""
+GREEN=""
+YELLOW=""
+RED=""
+BLUE=""
+CYAN=""
+RESET=""
+
+if [[ -t 1 ]]; then
+    BOLD="$(tput bold 2>/dev/null || true)"
+    GREEN="$(tput setaf 2 2>/dev/null || true)"
+    YELLOW="$(tput setaf 3 2>/dev/null || true)"
+    RED="$(tput setaf 1 2>/dev/null || true)"
+    BLUE="$(tput setaf 4 2>/dev/null || true)"
+    CYAN="$(tput setaf 6 2>/dev/null || true)"
+    RESET="$(tput sgr0 2>/dev/null || true)"
+fi
+
+# Working directory for temp files
+TMP_WORK_DIR=""
+
+cleanup() {
+    if [[ -n "${TMP_WORK_DIR}" && -d "${TMP_WORK_DIR}" ]]; then
+        rm -rf "${TMP_WORK_DIR}" 2>/dev/null || true
+    fi
+    if [[ -d "${OPT_BASE_DIR}" ]]; then
+        find "${OPT_BASE_DIR}" -maxdepth 2 -name ".*.staged.*" -delete 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------------------
+# UI & Logging Helpers
+# ------------------------------------------------------------------------------
+log_step() {
+    echo -e "${BOLD}${BLUE}==>${RESET} ${BOLD}$*${RESET}"
+}
+
+log_info() {
+    echo -e "  ${CYAN}[INFO]${RESET} $*"
+}
+
+log_success() {
+    echo -e "  ${GREEN}[SUCCESS]${RESET} $*"
+}
+
+log_warn() {
+    echo -e "  ${YELLOW}[WARN]${RESET} $*" >&2
+}
+
+log_error() {
+    echo -e "  ${RED}[ERROR]${RESET} $*" >&2
+}
+
+has_gui() {
+    [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]
+}
+
+notify_desktop() {
+    local title="$1"
+    local message="$2"
+    local icon="${3:-application-x-executable}"
+    local urgency="${4:-normal}"
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "AppImage Manager" -i "$icon" -u "$urgency" "$title" "$message" 2>/dev/null || true
+    fi
+}
+
+zenity_info() {
+    local title="$1"
+    local message="$2"
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        zenity --info --title="$title" --text="$message" --timeout="${ZENITY_TIMEOUT:-10}" --width=460 2>/dev/null || true
+    fi
+}
+
+zenity_error() {
+    local title="$1"
+    local message="$2"
+    notify_desktop "$title" "$message" "dialog-error" "critical"
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="$title" --text="$message" --timeout="${ZENITY_TIMEOUT:-8}" --width=460 2>/dev/null || true
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# AppImage Offset & Magic Inspection
+# ------------------------------------------------------------------------------
+get_appimage_offset() {
+    local file="$1"
+    local offset=""
+    chmod +x "$file" 2>/dev/null || true
+
+    # Native AppImage Type 2 runtime prints the offset
+    offset=$("$file" --appimage-offset 2>/dev/null || true)
+    if [[ -n "$offset" && "$offset" =~ ^[0-9]+$ && "$offset" -gt 0 ]]; then
+        echo "$offset"
+        return 0
+    fi
+
+    # Fallback: scan candidate offsets for SquashFS superblock magic 'hsqs'
+    local candidate_offset
+    while read -r candidate_offset; do
+        if unsquashfs -o "$candidate_offset" -s "$file" >/dev/null 2>&1; then
+            echo "$candidate_offset"
+            return 0
+        fi
+    done < <(grep -b -a -o "hsqs" "$file" 2>/dev/null | cut -d: -f1)
+
+    return 1
+}
+
+# ------------------------------------------------------------------------------
+# File Picker
+# ------------------------------------------------------------------------------
+select_appimage_dialog() {
+    local initial_dir="${HOME}/Downloads"
+    [[ -d "$initial_dir" ]] || initial_dir="${HOME}"
+    SELECTED_FILE=""
+
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        local zenity_exit=0
+        SELECTED_FILE=$(zenity --file-selection \
+            --title="Select AppImage to Install or Update" \
+            --filename="${initial_dir}/" \
+            --file-filter="AppImage Files (*.AppImage *.appimage) | *.AppImage *.appimage" \
+            --file-filter="All Files | *" 2>/dev/null) || zenity_exit=$?
+
+        if [[ $zenity_exit -ne 0 || -z "$SELECTED_FILE" ]]; then
+            log_info "File selection cancelled by user. No changes were made."
+            exit 0
+        fi
+    else
+        # Terminal fallback
+        echo -e "${BOLD}Select AppImage to Install or Update:${RESET}"
+        read -r -e -p "Enter path to AppImage: " SELECTED_FILE
+        if [[ -z "$SELECTED_FILE" || ! -e "$SELECTED_FILE" ]]; then
+            log_info "Operation cancelled. No changes were made."
+            exit 0
+        fi
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Package Validation
+# ------------------------------------------------------------------------------
+validate_package() {
+    local file="$1"
+
+    log_step "Validating package..."
+
+    if [[ ! -e "$file" ]]; then
+        log_error "File does not exist: $file"
+        zenity_error "File Not Found" "The selected file does not exist:\n$file"
+        exit 1
+    fi
+
+    if [[ ! -f "$file" || ! -r "$file" ]]; then
+        log_error "Path is not a readable regular file: $file"
+        zenity_error "Invalid File" "Selected path is not a readable regular file:\n$file"
+        exit 1
+    fi
+
+    chmod +x "$file" 2>/dev/null || true
+
+    local size
+    size=$(stat -c %s "$file" 2>/dev/null || echo 0)
+    if [[ "$size" -lt 1048576 ]]; then
+        log_error "File size ($size bytes) is too small to be a valid AppImage."
+        zenity_error "Validation Failed" "File is too small to be a valid AppImage package ($size bytes)."
+        exit 1
+    fi
+
+    # Verify ELF Magic (0x7f, 'E', 'L', 'F')
+    local elf_magic
+    elf_magic=$(od -N 4 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3$4$5}')
+    if [[ "$elf_magic" != "7f454c46" ]]; then
+        log_error "Not a valid Linux ELF executable (magic: $elf_magic)."
+        zenity_error "Validation Failed" "The selected file is not a valid Linux ELF executable."
+        exit 1
+    fi
+
+    # Verify Architecture (x86_64)
+    local elf_class elf_machine
+    elf_class=$(od -j 4 -N 1 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2}')
+    elf_machine=$(od -j 18 -N 2 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3}')
+
+    if [[ "$elf_class" != "02" || "$elf_machine" != "3e00" ]]; then
+        log_error "Architecture mismatch! Host is $(uname -m), but package architecture is incompatible."
+        zenity_error "Architecture Mismatch" "Selected AppImage is not built for x86_64 architecture.\nHost architecture: $(uname -m)"
+        exit 1
+    fi
+    log_info "Architecture: x86_64 (compatible with host $(uname -m))"
+
+    # AppImage header signature check
+    local ai_magic
+    ai_magic=$(od -j 8 -N 3 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3$4}')
+    if [[ "$ai_magic" == "414902" ]]; then
+        log_info "AppImage format: Type 2 (SquashFS embedded)"
+    elif [[ "$ai_magic" == "414901" ]]; then
+        log_info "AppImage format: Type 1 (ISO 9660 embedded)"
+    else
+        log_info "AppImage format: Executable ELF with embedded filesystem payload"
+    fi
+
+    # Check companion checksums if present
+    verify_checksums "$file"
+
+    log_success "Package validation passed for $(basename "$file")."
+}
+
+verify_checksums() {
+    local file="$1"
+    local dir
+    dir="$(dirname "$file")"
+    local base
+    base="$(basename "$file")"
+
+    if [[ -f "${file}.sha256" ]]; then
+        log_info "Found companion checksum file: ${base}.sha256"
+        local expected actual
+        expected=$(awk '{print $1}' "${file}.sha256" | head -n 1)
+        actual=$(sha256sum "$file" | awk '{print $1}')
+        if [[ "$expected" != "$actual" ]]; then
+            log_error "SHA256 checksum mismatch! Expected: $expected, Actual: $actual"
+            zenity_error "Security Error" "SHA256 verification failed for:\n$base"
+            exit 1
+        fi
+        log_success "SHA256 checksum verified successfully."
+    elif [[ -f "${dir}/SHA256SUMS" ]] && grep -F "$base" "${dir}/SHA256SUMS" >/dev/null 2>&1; then
+        log_info "Found entry in ${dir}/SHA256SUMS"
+        local expected actual
+        expected=$(grep -F "$base" "${dir}/SHA256SUMS" | awk '{print $1}' | head -n 1)
+        actual=$(sha256sum "$file" | awk '{print $1}')
+        if [[ "$expected" != "$actual" ]]; then
+            log_error "SHA256 mismatch in SHA256SUMS!"
+            zenity_error "Security Error" "SHA256 checksum verification failed."
+            exit 1
+        fi
+        log_success "SHA256 checksum verified against SHA256SUMS."
+    elif [[ -f "${file}.sha512" ]]; then
+        local expected actual
+        expected=$(awk '{print $1}' "${file}.sha512" | head -n 1)
+        actual=$(sha512sum "$file" | awk '{print $1}')
+        if [[ "$expected" != "$actual" ]]; then
+            log_error "SHA512 checksum mismatch!"
+            exit 1
+        fi
+        log_success "SHA512 checksum verified successfully."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Universal Metadata Extraction
+# ------------------------------------------------------------------------------
+extract_metadata() {
+    local file="$1"
+
+    APP_NAME=""
+    APP_ID=""
+    APP_VERSION="latest"
+    APP_COMMENT="Application packaged as AppImage"
+    APP_CATEGORIES="Utility;"
+    APP_EXEC_FLAG="%U"
+    APP_WMCLASS=""
+    APP_MIME=""
+    DESKTOP_TEMPLATE=""
+    ICON_EXTRACTED_FILE=""
+
+    local offset
+    offset=$(get_appimage_offset "$file" 2>/dev/null || true)
+
+    if [[ -z "$offset" ]] || ! command -v unsquashfs >/dev/null 2>&1; then
+        # Fallback to filename-based detection
+        local base
+        base=$(basename "$file")
+        local stem
+        stem=$(echo "$base" | sed -E 's/\.(AppImage|appimage)$//I')
+        stem=$(echo "$stem" | sed -E 's/[-_](x86_64|amd64|x64|linux|gnu).*//I')
+        local ver
+        ver=$(echo "$stem" | grep -oP '\bv?[0-9]+\.[0-9]+(\.[0-9]+)*\b' | head -n 1 || true)
+        if [[ -n "$ver" ]]; then
+            APP_VERSION="$ver"
+            stem=$(echo "$stem" | sed -E "s/[-_]?v?${ver}.*//")
+        fi
+        APP_NAME="${stem:-AppImageApp}"
+        APP_ID=$(echo "$APP_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed -E 's/^-+|-+$//g')
+        return 0
+    fi
+
+    # Read the root .desktop file inside the AppImage
+    local root_desktop
+    root_desktop=$(unsquashfs -o "$offset" -l "$file" 2>/dev/null | awk -F/ 'NF==2 && $2 ~ /\.desktop$/ {print $2}' | head -n 1 || true)
+
+    if [[ -n "$root_desktop" ]]; then
+        DESKTOP_TEMPLATE=$(unsquashfs -o "$offset" -cat "$file" "$root_desktop" 2>/dev/null || true)
+
+        local parsed_name parsed_comment parsed_cat parsed_wm parsed_mime parsed_ver
+        parsed_name=$(echo "$DESKTOP_TEMPLATE" | grep -m1 '^Name=' | cut -d= -f2- | tr -d '\r' || true)
+        parsed_comment=$(echo "$DESKTOP_TEMPLATE" | grep -m1 '^Comment=' | cut -d= -f2- | tr -d '\r' || true)
+        parsed_cat=$(echo "$DESKTOP_TEMPLATE" | grep -m1 '^Categories=' | cut -d= -f2- | tr -d '\r' || true)
+        parsed_wm=$(echo "$DESKTOP_TEMPLATE" | grep -m1 '^StartupWMClass=' | cut -d= -f2- | tr -d '\r' || true)
+        parsed_mime=$(echo "$DESKTOP_TEMPLATE" | grep -m1 '^MimeType=' | cut -d= -f2- | tr -d '\r' || true)
+        parsed_ver=$(echo "$DESKTOP_TEMPLATE" | grep -m1 -E '^(X-AppImage-Version|Version)=' | cut -d= -f2- | tr -d '\r' || true)
+
+        [[ -n "$parsed_name" ]] && APP_NAME="$parsed_name"
+        [[ -n "$parsed_comment" ]] && APP_COMMENT="$parsed_comment"
+        [[ -n "$parsed_cat" ]] && APP_CATEGORIES="$parsed_cat"
+        [[ -n "$parsed_wm" ]] && APP_WMCLASS="$parsed_wm"
+        [[ -n "$parsed_mime" ]] && APP_MIME="$parsed_mime"
+        if [[ -n "$parsed_ver" && "$parsed_ver" != "1.0" ]]; then
+            APP_VERSION="$parsed_ver"
+        fi
+    fi
+
+    # Special check for jpackage/Java apps (e.g. Mizuki / Anisurge)
+    local xml_ver
+    xml_ver=$(unsquashfs -o "$offset" -cat "$file" lib/app/.jpackage.xml 2>/dev/null | grep -oP '(?<=<app-version>)[^<]+' || true)
+    if [[ -n "$xml_ver" ]]; then
+        APP_VERSION="$xml_ver"
+    fi
+
+    # Fallback name if desktop didn't provide one
+    if [[ -z "$APP_NAME" ]]; then
+        local base
+        base=$(basename "$file")
+        APP_NAME=$(echo "$base" | sed -E 's/\.(AppImage|appimage)$//I' | sed -E 's/[-_](x86_64|amd64|x64|linux).*//I')
+    fi
+
+    # Fallback version from filename
+    if [[ "$APP_VERSION" == "latest" || -z "$APP_VERSION" ]]; then
+        local fn_ver
+        fn_ver=$(basename "$file" | grep -oP '\bv?[0-9]+\.[0-9]+(\.[0-9]+)*\b' | head -n 1 || true)
+        [[ -n "$fn_ver" ]] && APP_VERSION="$fn_ver"
+    fi
+
+    # Compute clean, professional application slug ID
+    APP_ID=$(echo "$APP_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed -E 's/^-+|-+$//g')
+    [[ -n "$APP_ID" ]] || APP_ID="app"
+
+    # Identify and extract application icon
+    extract_app_icon "$file" "$offset"
+}
+
+extract_app_icon() {
+    local file="$1"
+    local offset="$2"
+
+    local temp_icon_dir
+    temp_icon_dir=$(mktemp -d "/tmp/appimage-icon.XXXXXX")
+
+    # Look for icon candidates in squashfs root
+    local icon_name
+    icon_name=$(unsquashfs -o "$offset" -l "$file" 2>/dev/null | awk -F/ 'NF==2 && ($2 ~ /^\.DirIcon$/ || $2 ~ /\.(png|svg)$/) {print $2}' | sort -r | head -n 1 || true)
+
+    if [[ -n "$icon_name" ]]; then
+        unsquashfs -o "$offset" -cat "$file" "$icon_name" > "${temp_icon_dir}/${icon_name}" 2>/dev/null || true
+        if [[ -s "${temp_icon_dir}/${icon_name}" ]]; then
+            ICON_EXTRACTED_FILE="${temp_icon_dir}/${icon_name}"
+            return 0
+        fi
+    fi
+
+    # Secondary icon search under usr/share/icons
+    local sub_icon
+    sub_icon=$(unsquashfs -o "$offset" -l "$file" 2>/dev/null | grep -E "usr/share/icons/.*(512x512|256x256|scalable|apps).*\.(png|svg)$" | head -n 1 || true)
+    if [[ -n "$sub_icon" ]]; then
+        unsquashfs -o "$offset" -cat "$file" "$sub_icon" > "${temp_icon_dir}/icon.png" 2>/dev/null || true
+        if [[ -s "${temp_icon_dir}/icon.png" ]]; then
+            ICON_EXTRACTED_FILE="${temp_icon_dir}/icon.png"
+            return 0
+        fi
+    fi
+
+    rm -rf "$temp_icon_dir" 2>/dev/null || true
+}
+
+# ------------------------------------------------------------------------------
+# AppRun Oversight Auto-Patching (Compatibility Engine)
+# ------------------------------------------------------------------------------
+patch_apprun_if_needed() {
+    local source_file="$1"
+    local stage_target="$2"
+    local app_name="$3"
+
+    local offset
+    offset=$(get_appimage_offset "$source_file" 2>/dev/null || true)
+
+    local needs_patch=false
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1 && command -v mksquashfs >/dev/null 2>&1; then
+        local apprun_content
+        apprun_content=$(unsquashfs -o "$offset" -cat "$source_file" AppRun 2>/dev/null || true)
+
+        # Detect upstream missing binary in launcher loop
+        if echo "$apprun_content" | grep -q "for bin in " && ! echo "$apprun_content" | grep -q "bin in .*${app_name}"; then
+            if unsquashfs -o "$offset" -l "$source_file" 2>/dev/null | grep "bin/${app_name}" >/dev/null; then
+                needs_patch=true
+            fi
+        fi
+    fi
+
+    if [[ "$needs_patch" == "true" ]]; then
+        log_info "Detected launcher packaging oversight in AppRun for ${app_name}."
+        log_info "Applying automated compatibility patch..."
+
+        TMP_WORK_DIR=$(mktemp -d "/tmp/appimage-patch.XXXXXX")
+        local runtime_file="${TMP_WORK_DIR}/runtime"
+        local squash_dir="${TMP_WORK_DIR}/squashfs-root"
+        local new_squash="${TMP_WORK_DIR}/new.squashfs"
+
+        head -c "$offset" "$source_file" > "$runtime_file"
+        unsquashfs -o "$offset" -d "$squash_dir" "$source_file" >/dev/null 2>&1
+        sed -i "s/for bin in /for bin in ${app_name} /" "${squash_dir}/AppRun"
+        mksquashfs "$squash_dir" "$new_squash" -comp zstd -b 131072 -noappend -quiet >/dev/null 2>&1
+
+        cat "$runtime_file" "$new_squash" > "$stage_target"
+        rm -rf "$TMP_WORK_DIR"
+        TMP_WORK_DIR=""
+        log_success "Launcher compatibility patch applied successfully."
+    else
+        cp -pf "$source_file" "$stage_target"
+    fi
+
+    chmod 755 "$stage_target"
+}
+
+# ------------------------------------------------------------------------------
+# Core Installation / Update Flow
+# ------------------------------------------------------------------------------
+process_appimage() {
+    local source_file="$1"
+
+    validate_package "$source_file"
+
+    log_step "Inspecting application metadata..."
+    extract_metadata "$source_file"
+
+    local app_dir="${OPT_BASE_DIR}/${APP_ID}"
+    local target_appimage="${app_dir}/${APP_NAME}.AppImage"
+    local backup_appimage="${app_dir}/${APP_NAME}.AppImage.backup"
+    local backup_dir="${app_dir}/backups"
+    local desktop_file="${DESKTOP_DIR}/${APP_ID}.desktop"
+    local cli_symlink="${BIN_DIR}/${APP_ID}"
+
+    echo ""
+    echo -e "  ${BOLD}Application Name:${RESET}  ${GREEN}${APP_NAME}${RESET}"
+    echo -e "  ${BOLD}Application ID:${RESET}    ${CYAN}${APP_ID}${RESET}"
+    echo -e "  ${BOLD}Version:${RESET}           ${APP_VERSION}"
+    echo -e "  ${BOLD}Install Target:${RESET}    ${target_appimage}"
+    echo -e "  ${BOLD}Desktop Entry:${RESET}     ${desktop_file}"
+    echo ""
+
+    # Detect whether application is already present
+    local is_update=false
+    local existing_version="Unknown"
+
+    if [[ -f "${target_appimage}" || -f "${desktop_file}" ]]; then
+        is_update=true
+        if [[ -f "${target_appimage}" ]]; then
+            existing_version=$(extract_version_from_installed "${target_appimage}")
+        fi
+        log_step "Detected existing installation of ${APP_NAME} (Mode: UPDATE)"
+        log_info "Currently installed version: ${existing_version}"
+        log_info "Target version for update:   ${APP_VERSION}"
+    else
+        log_step "No existing installation found (Mode: COMPLETE FRESH INSTALL)"
+        log_info "Installing ${APP_NAME} v${APP_VERSION} cleanly into user environment."
+    fi
+
+    # Create directories
+    mkdir -p "${app_dir}" "${backup_dir}" "${BIN_DIR}" "${DESKTOP_DIR}"
+
+    # Backup existing version if updating
+    if [[ "$is_update" == "true" && -f "${target_appimage}" ]]; then
+        log_step "Creating safety backup of current version..."
+        cp -pf "${target_appimage}" "${backup_appimage}"
+        local archive_file="${backup_dir}/${APP_NAME}-${existing_version}-${TIMESTAMP}.AppImage"
+        cp -pf "${target_appimage}" "${archive_file}"
+        log_success "Backup saved to: ${archive_file}"
+    fi
+
+    # Safe atomic installation
+    log_step "Installing ${APP_NAME} binary..."
+    local staged_file="${app_dir}/.${APP_NAME}.staged.$$"
+
+    patch_apprun_if_needed "$source_file" "$staged_file" "$APP_NAME"
+
+    if [[ ! -s "$staged_file" ]]; then
+        log_error "Installation failed: Staged binary is invalid or empty."
+        rm -f "$staged_file"
+        exit 1
+    fi
+
+    # Atomic move
+    mv -f "$staged_file" "${target_appimage}"
+    chmod 755 "${target_appimage}"
+    log_success "Binary installed atomically to ${target_appimage}"
+
+    # Create CLI runner symlink in ~/.local/bin
+    ln -sf "${target_appimage}" "${cli_symlink}"
+    log_info "CLI command available: ${cli_symlink}"
+
+    # Install Application Icon
+    local installed_icon="${app_dir}/icon.png"
+    if [[ -n "${ICON_EXTRACTED_FILE:-}" && -f "${ICON_EXTRACTED_FILE}" ]]; then
+        local icon_ext="${ICON_EXTRACTED_FILE##*.}"
+        installed_icon="${app_dir}/icon.${icon_ext}"
+        cp -pf "${ICON_EXTRACTED_FILE}" "${installed_icon}"
+
+        # Install to user hicolor icons directory
+        if [[ "$icon_ext" == "svg" ]]; then
+            mkdir -p "${ICONS_BASE_DIR}/scalable/apps"
+            cp -pf "${installed_icon}" "${ICONS_BASE_DIR}/scalable/apps/${APP_ID}.svg" 2>/dev/null || true
+        else
+            mkdir -p "${ICONS_BASE_DIR}/512x512/apps"
+            cp -pf "${installed_icon}" "${ICONS_BASE_DIR}/512x512/apps/${APP_ID}.png" 2>/dev/null || true
+        fi
+        log_info "Application icon installed: ${installed_icon}"
+        rm -rf "$(dirname "${ICON_EXTRACTED_FILE}")" 2>/dev/null || true
+    fi
+
+    # Generate or Update Desktop Entry
+    log_step "Configuring GNOME desktop launcher..."
+    cat <<EOF > "${desktop_file}"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=${APP_NAME}
+Comment=${APP_COMMENT}
+Exec=${target_appimage} ${APP_EXEC_FLAG}
+Icon=${installed_icon}
+Terminal=false
+Categories=${APP_CATEGORIES}
+${APP_WMCLASS:+StartupWMClass=${APP_WMCLASS}}
+${APP_MIME:+MimeType=${APP_MIME}}
+StartupNotify=true
+EOF
+    chmod 644 "${desktop_file}"
+
+    # Refresh GNOME Application Database
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+        log_info "GNOME desktop database updated."
+    fi
+
+    # SELinux restorecon
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -F "${desktop_file}" 2>/dev/null || true
+        restorecon -RF "${app_dir}" 2>/dev/null || true
+    fi
+    log_success "Desktop entry registered: ${desktop_file}"
+
+    # Verify Installation
+    log_step "Verifying installation integrity..."
+    if [[ ! -f "${target_appimage}" || ! -x "${target_appimage}" ]]; then
+        log_error "Verification failed: Target binary is missing or not executable."
+        if [[ "$is_update" == "true" ]]; then
+            rollback_app "${APP_ID}"
+        fi
+        exit 1
+    fi
+
+    # Test run with quick timeout
+    local test_out
+    local test_exit=0
+    test_out=$(timeout 2 "${target_appimage}" 2>&1) || test_exit=$?
+
+    if echo "$test_out" | grep -q "no launcher found"; then
+        log_error "Runtime verification failed: AppRun launcher error."
+        if [[ "$is_update" == "true" ]]; then
+            rollback_app "${APP_ID}"
+        fi
+        exit 1
+    fi
+    log_success "Application integrity verified successfully."
+
+    # Completion Notification
+    echo ""
+    if [[ "$is_update" == "true" ]]; then
+        log_step "Update completed successfully!"
+        echo -e "  ${BOLD}${GREEN}✔ ${APP_NAME} updated from v${existing_version} to v${APP_VERSION}!${RESET}"
+        notify_desktop "${APP_NAME} Updated" "${APP_NAME} updated to v${APP_VERSION}." "${installed_icon}" "normal"
+        zenity_info "${APP_NAME} Updated" "${APP_NAME} has been successfully updated to v${APP_VERSION}.\n\nLocation: ${target_appimage}\nLauncher: ${desktop_file}"
+    else
+        log_step "Installation completed successfully!"
+        echo -e "  ${BOLD}${GREEN}✔ ${APP_NAME} v${APP_VERSION} is now fully installed and ready to use!${RESET}"
+        notify_desktop "${APP_NAME} Installed" "${APP_NAME} v${APP_VERSION} is ready to launch from GNOME." "${installed_icon}" "normal"
+        zenity_info "${APP_NAME} Installed" "${APP_NAME} v${APP_VERSION} has been successfully installed!\n\nLaunch via GNOME Applications or terminal:\n  $ ${APP_ID}\n\nBinary: ${target_appimage}"
+    fi
+    echo ""
+}
+
+extract_version_from_installed() {
+    local file="$1"
+    local ver="latest"
+    local offset
+    offset=$(get_appimage_offset "$file" 2>/dev/null || true)
+
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1; then
+        local xml_ver
+        xml_ver=$(unsquashfs -o "$offset" -cat "$file" lib/app/.jpackage.xml 2>/dev/null | grep -oP '(?<=<app-version>)[^<]+' || true)
+        if [[ -n "$xml_ver" ]]; then
+            echo "$xml_ver"
+            return
+        fi
+
+        local desk_ver
+        desk_ver=$(unsquashfs -o "$offset" -cat "$file" ./*.desktop 2>/dev/null | grep -m1 -E '^(X-AppImage-Version|Version)=' | cut -d= -f2- || true)
+        if [[ -n "$desk_ver" && "$desk_ver" != "1.0" ]]; then
+            echo "$desk_ver"
+            return
+        fi
+    fi
+    echo "$ver"
+}
+
+# ------------------------------------------------------------------------------
+# Management Commands: List, Status, Rollback, Remove
+# ------------------------------------------------------------------------------
+list_installed_apps() {
+    echo -e "${BOLD}${BLUE}=== Installed AppImage Applications ===${RESET}"
+    if [[ ! -d "${OPT_BASE_DIR}" ]]; then
+        echo "  No AppImage applications installed in ${OPT_BASE_DIR}."
+        return 0
+    fi
+
+    local count=0
+    for app_dir in "${OPT_BASE_DIR}"/*; do
+        [[ -d "$app_dir" ]] || continue
+        local app_id
+        app_id=$(basename "$app_dir")
+        local main_bin
+        main_bin=$(find "$app_dir" -maxdepth 1 -name "*.AppImage" -not -name "*.backup" 2>/dev/null | head -n 1)
+
+        if [[ -n "$main_bin" && -f "$main_bin" ]]; then
+            count=$((count + 1))
+            local ver
+            ver=$(extract_version_from_installed "$main_bin")
+            local size
+            size=$(du -h "$main_bin" 2>/dev/null | awk '{print $1}')
+            local desktop="${DESKTOP_DIR}/${app_id}.desktop"
+            local has_desk="[No Desktop Entry]"
+            [[ -f "$desktop" ]] && has_desk="[GNOME Launcher OK]"
+
+            echo -e "  ${BOLD}${GREEN}● ${app_id}${RESET} (v${ver}) — ${size} ${CYAN}${has_desk}${RESET}"
+            echo -e "    Binary:   ${main_bin}"
+            echo -e "    Command:  ${BIN_DIR}/${app_id}"
+            echo ""
+        fi
+    done
+
+    if [[ $count -eq 0 ]]; then
+        echo "  No AppImage applications found."
+    else
+        echo -e "Total: ${BOLD}${count}${RESET} application(s) managed."
+    fi
+    echo ""
+}
+
+rollback_app() {
+    local target_app="$1"
+    local app_dir="${OPT_BASE_DIR}/${target_app}"
+
+    if [[ ! -d "$app_dir" ]]; then
+        log_error "Application '${target_app}' not found in ${OPT_BASE_DIR}."
+        exit 1
+    fi
+
+    local backup_file
+    backup_file=$(find "$app_dir" -maxdepth 1 -name "*.AppImage.backup" | head -n 1)
+
+    if [[ -z "$backup_file" || ! -f "$backup_file" ]]; then
+        local archive_file
+        archive_file=$(find "${app_dir}/backups" -name "*.AppImage" 2>/dev/null | sort -V | tail -n 1)
+        if [[ -n "$archive_file" && -f "$archive_file" ]]; then
+            backup_file="$archive_file"
+        fi
+    fi
+
+    if [[ -z "$backup_file" || ! -f "$backup_file" ]]; then
+        log_error "No backup available for '${target_app}'."
+        exit 1
+    fi
+
+    local target_bin
+    target_bin=$(find "$app_dir" -maxdepth 1 -name "*.AppImage" -not -name "*.backup" | head -n 1)
+    [[ -n "$target_bin" ]] || target_bin="${app_dir}/${target_app}.AppImage"
+
+    log_step "Rolling back ${target_app} from $(basename "$backup_file")..."
+    cp -pf "$backup_file" "$target_bin"
+    chmod 755 "$target_bin"
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+    fi
+
+    log_success "Rollback complete! ${target_app} restored to previous working version."
+    notify_desktop "${target_app} Restored" "Application restored to previous backup." "edit-undo" "normal"
+    zenity_info "Rollback Complete" "Application '${target_app}' has been rolled back successfully."
+}
+
+remove_app() {
+    local target_app="$1"
+    local app_dir="${OPT_BASE_DIR}/${target_app}"
+    local desktop_file="${DESKTOP_DIR}/${target_app}.desktop"
+    local cli_symlink="${BIN_DIR}/${target_app}"
+
+    if [[ ! -d "$app_dir" ]]; then
+        log_error "Application '${target_app}' is not installed in ${OPT_BASE_DIR}."
+        exit 1
+    fi
+
+    log_step "Removing ${target_app}..."
+    rm -rf "$app_dir"
+    rm -f "$desktop_file" "$cli_symlink"
+    rm -f "${ICONS_BASE_DIR}"/*/*/"${target_app}".* 2>/dev/null || true
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+    fi
+
+    log_success "${target_app} has been cleanly uninstalled."
+    notify_desktop "${target_app} Uninstalled" "Application and desktop entries removed." "user-trash" "normal"
+}
+
+# ------------------------------------------------------------------------------
+# Help & Entrypoint
+# ------------------------------------------------------------------------------
+show_help() {
+    cat <<EOF
+Usage: appimage [COMMAND] [PATH_TO_APPIMAGE]
+
+Universal Manual AppImage Installer & Updater for Fedora Linux.
+
+Commands:
+  (no arguments)     Open graphical file picker to select and install/update an AppImage
+  <file.AppImage>    Install or update the specified AppImage package directly
+  --list, -l         List all installed AppImage applications
+  --status [app-id]  Show status of installed applications
+  --rollback <id>    Roll back an application to its previous working version
+  --remove <id>      Uninstall an application and remove its desktop launcher
+  --help, -h         Show this help message
+
+Examples:
+  appimage                                  # Interactive graphical selection
+  appimage ~/Downloads/Obsidian.AppImage    # Install or update Obsidian
+  appimage --list                           # List installed applications
+  appimage --rollback mizuki                # Rollback Mizuki to previous version
+EOF
+}
+
+main() {
+    local action="process"
+    local target_arg=""
+
+    if [[ $# -gt 0 ]]; then
+        case "$1" in
+            --help|--h|-h|help)
+                show_help
+                exit 0
+                ;;
+            --list|-l|list)
+                list_installed_apps
+                exit 0
+                ;;
+            --status|-s|status)
+                list_installed_apps
+                exit 0
+                ;;
+            --rollback|-r|rollback)
+                if [[ $# -lt 2 ]]; then
+                    log_error "Please specify the application ID to roll back (e.g. appimage --rollback mizuki)."
+                    list_installed_apps
+                    exit 1
+                fi
+                rollback_app "$2"
+                exit 0
+                ;;
+            --remove|remove|uninstall)
+                if [[ $# -lt 2 ]]; then
+                    log_error "Please specify the application ID to remove (e.g. appimage --remove <app-id>)."
+                    list_installed_apps
+                    exit 1
+                fi
+                remove_app "$2"
+                exit 0
+                ;;
+            -*)
+                log_error "Unknown option: $1"
+                show_help
+                exit 1
+                ;;
+            *)
+                target_arg="$1"
+                ;;
+        esac
+    fi
+
+    echo -e "${BOLD}${BLUE}================================================================${RESET}"
+    echo -e "${BOLD}${CYAN}  Universal AppImage Manager (Fedora Linux Workstation)${RESET}"
+    echo -e "${BOLD}${BLUE}================================================================${RESET}"
+
+    if [[ -z "$target_arg" ]]; then
+        log_step "Select AppImage to Install or Update..."
+        select_appimage_dialog
+        target_arg="$SELECTED_FILE"
+    fi
+
+    process_appimage "$target_arg"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

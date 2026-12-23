@@ -1,0 +1,17 @@
+# Interactive bash settings. Loaded by HavikShell.
+# History & Shell Options
+HISTSIZE=50000
+HISTFILESIZE=50000
+HISTCONTROL=ignoreboth:erasedups
+shopt -s histappend
+shopt -s checkwinsize
+shopt -s autocd 2>/dev/null || true
+shopt -s dirspell 2>/dev/null || true
+shopt -s cdspell 2>/dev/null || true
+
+# Case-insensitive tab completion & Up/Down prefix search in Bash
+bind "set completion-ignore-case on" 2>/dev/null || true
+bind "set show-all-if-ambiguous on" 2>/dev/null || true
+bind "set colored-stats on" 2>/dev/null || true
+bind '"\e[A": history-search-backward' 2>/dev/null || true
+bind '"\e[B": history-search-forward' 2>/dev/null || true

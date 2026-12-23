@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# astro-cmd-db — Built-in Command & Error Troubleshooting Knowledgebase
+# Powers `cmd`, `Ctrl+G`, and `fix` inside HavikShell
+# ==============================================================================
+
+set -uo pipefail
+export ASTRO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+emit_catalog() {
+    printf '[HAVIK]   │ %-46s │ %s\n' 'havikshell' 'Open the HavikShell command guide'
+    local family=other
+    if command -v dnf >/dev/null; then family=fedora
+    elif command -v pacman >/dev/null; then family=arch
+    elif command -v apt-get >/dev/null; then family=debian; fi
+    awk -v family="$family" '
+      family != "fedora" && /dnf |update --logs/ {next}
+      family != "arch" && /^\[ARCH\]/ {next}
+      family != "debian" && /^\[APT\]/ {next}
+      {print}
+    ' <<'EOF'
+[APT]      │ sudo apt install <package>                     │ Install a Debian or Ubuntu package
+[APT]      │ apt search <keyword>                           │ Find a package by keyword
+[ARCH]     │ sudo pacman -S <package>                       │ Install an Arch package
+[ARCH]     │ pacman -Ss <keyword>                           │ Find a package by keyword
+[HAVIK]   │ update                                         │ Update packages with the system package manager
+[HAVIK]   │ update --check                                 │ Check for available system updates without installing
+[HAVIK]   │ update --logs                                  │ View logs from the most recent system update
+[HAVIK]   │ appimage                                       │ Install or update an AppImage with desktop launcher
+[HAVIK]   │ appimage --list                                │ List all installed AppImages managed by Astro
+[HAVIK]   │ appimage --rollback <app>                      │ Roll back a broken AppImage to its previous backup
+[HAVIK]   │ uapp                                           │ Launch Universal Linux Drag & Drop App Installer (.deb/.rpm/.AppImage/...)
+[HAVIK]   │ uapp <package>                                 │ Install any .deb, .rpm, .AppImage, .pkg.tar.zst, .flatpak, or .tar.gz
+[HAVIK]   │ uapp --list                                    │ List all installed applications across all package formats
+[HAVIK]   │ uapp --uninstall <app>                         │ Uninstall app while keeping user data & settings
+[HAVIK]   │ uapp --purge <app>                             │ Uninstall app completely and delete all user data & cache
+[HAVIK]   │ rpm-app                                        │ Alias for uapp — Universal Drag & Drop Package Installer GUI
+[HAVIK]   │ lockwall ~/Pictures/wall.jpg                   │ Set custom GDM login/lock screen wallpaper
+[HAVIK]   │ lockwall --uninstall                           │ Restore original Fedora GDM lock screen wallpaper
+[HAVIK]   │ yt <query>                                     │ Search YouTube with thumbnail preview and play in MPV
+[HAVIK]   │ search <query>                                 │ Search the web via DuckDuckGo inside the terminal
+[HAVIK]   │ spotify                                        │ Launch Spotify desktop client in the background
+[HAVIK]   │ spotdl <url_or_song>                           │ Download Spotify song or playlist with metadata
+[HAVIK]   │ mizuki                                         │ Launch Mizuki with silent background update check
+[HAVIK]   │ u-mizuki --status                              │ Check Mizuki AppImage installation & backup status
+[HAVIK]   │ u-mizuki --rollback                            │ Roll back Mizuki to previous working version
+[HAVIK]   │ streamgoat <url>                               │ Update Stream Goat Flatpak in-place from release URL
+[HAVIK]   │ u-streamgoat <url>                             │ Update Stream Goat Flatpak in-place preserving all data
+[HAVIK]   │ u-streamgoat --auto                            │ Auto-fetch & install latest Stream Goat release from GitHub
+[HAVIK]   │ streamgoat --status                            │ Verify installed Stream Goat version & data directory
+[HAVIK]   │ streamgoat                                     │ Launch Stream Goat desktop application
+[HAVIK]   │ chrome [url]                                   │ Launch Google Chrome web browser in background
+[HAVIK]   │ brave [url]                                    │ Launch Brave web browser in background
+[HAVIK]   │ code .                                         │ Open current folder in Code Editor / Antigravity IDE
+[HAVIK]   │ vscode .                                       │ Open current folder in Code Editor / Antigravity IDE
+[HAVIK]   │ antigravity .                                  │ Open current folder in Google Antigravity IDE
+[HAVIK]   │ discord                                        │ Launch Discord desktop client in background
+[HAVIK]   │ vlc [file_or_url]                              │ Launch VLC Media Player in background
+[HAVIK]   │ obs                                            │ Launch OBS Studio in background
+[HAVIK]   │ stremio                                        │ Launch Stremio desktop application
+[HAVIK]   │ protonvpn                                      │ Launch Proton VPN desktop client
+[HAVIK]   │ whatsie                                        │ Launch Whatsie (WhatsApp desktop client)
+[HAVIK]   │ open .                                         │ Open current folder in GNOME Files (Nautilus)
+[HAVIK]   │ agy "<question or task>"                       │ Ask Antigravity AI and print output in normal terminal
+[HAVIK]   │ agy -c "<follow-up question>"                  │ Continue last Antigravity AI conversation in normal terminal
+[HAVIK]   │ agy on                                         │ Turn ON Antigravity AI terminal command
+[HAVIK]   │ agy off                                        │ Turn OFF Antigravity AI terminal command
+[HAVIK]   │ agy status                                     │ Check if Antigravity AI terminal command is ON or OFF
+[HAVIK]   │ update-antigravity                             │ Update Antigravity CLI, IDE & App safely (stages App if running)
+[HAVIK]   │ update-antigravity --check                     │ Check installed vs latest Antigravity versions without updating
+[HAVIK]   │ update-antigravity --wait                      │ Wait for Antigravity App to close, then apply staged update
+[HAVIK]   │ update-antigravity --app                       │ Update Antigravity Desktop App only
+[HAVIK]   │ update-antigravity --ide                       │ Update Antigravity IDE only
+[HAVIK]   │ update-antigravity --cli                       │ Update Antigravity CLI (agy) only
+[HAVIK]   │ update-antigravity --rollback                  │ Roll back Antigravity Desktop App / IDE to previous backup
+[HAVIK]   │ f                                              │ Auto-correct the last failed command (pay-respects)
+[HAVIK]   │ love                                           │ Alias for f — auto-correct the last failed command
+[HAVIK]   │ astro-claude                                   │ Launch Native AI Desktop Environment for Claude Code
+[HAVIK]   │ gnome-theme-switcher                           │ Open GTK4 desktop theme switcher GUI
+[HAVIK]   │ sysinfo                                        │ Show HavikShell hardware & system telemetry card
+[HAVIK]   │ ff                                             │ Fuzzy search files in current folder with syntax preview
+[HAVIK]   │ fcd                                            │ Fuzzy search and jump into any subfolder
+[HAVIK]   │ mkcd <folder>                                  │ Create a new folder and cd into it immediately
+[HAVIK]   │ extract <archive_file>                         │ Extract any archive (.tar.gz, .zip, .7z, .rar, .xz, .zst)
+[HAVIK]   │ up 2                                           │ Jump up N parent directories (e.g. cd ../..)
+[HAVIK]   │ ports                                          │ Show all open listening TCP/UDP network ports
+[HAVIK]   │ weather                                        │ Show live terminal weather forecast
+[HAVIK]   │ howto <command_or_task>                        │ Instant terminal cheatsheet & examples (e.g. howto tar)
+[HAVIK]   │ fix <error_or_problem>                         │ Troubleshoot errors & find the exact fix command
+[ERROR]    │ sudo fuser -k 8080/tcp                         │ Fix "Address/Port already in use" — kill process on port
+[ERROR]    │ sudo lsof -i :8080                             │ Find which process is using a specific port (e.g. 8080)
+[ERROR]    │ systemctl --failed                             │ Fix/Find failed systemd services on the system
+[ERROR]    │ journalctl -p err -b                           │ Show all system errors since last boot
+[ERROR]    │ journalctl -xeu <service>                      │ Inspect detailed error logs for a crashing service
+[ERROR]    │ dmesg -T --level=err,warn                      │ Check kernel hardware/driver errors and warnings
+[ERROR]    │ sudo dnf distro-sync --refresh                 │ Fix broken/conflicting Fedora packages & dependencies
+[ERROR]    │ sudo dnf check                                 │ Check Fedora package database for dependency problems
+[ERROR]    │ sudo dnf history undo last                     │ Undo/rollback the last DNF package install or update
+[ERROR]    │ flatpak repair                                 │ Fix broken or corrupted Flatpak apps and runtimes
+[ERROR]    │ sudo restorecon -Rv ~/.local                   │ Fix SELinux permission denied errors on user files
+[ERROR]    │ sudo ausearch -m AVC -ts recent                │ Check if SELinux blocked a program recently
+[ERROR]    │ chmod +x <script.sh>                           │ Fix "Permission denied" when trying to run a script
+[ERROR]    │ sudo chown -R $USER:$USER <path>               │ Fix "Permission denied" by reclaiming file ownership
+[ERROR]    │ resolvectl status                              │ Fix/Diagnose DNS resolution & internet connection issues
+[ERROR]    │ nmcli device wifi rescan && nmcli device wifi list │ Fix/Rescan Wi-Fi networks when network is missing
+[ERROR]    │ systemctl --user restart pipewire wireplumber  │ Fix broken audio, microphone, or Bluetooth sound
+[ERROR]    │ waydroid session stop && sudo systemctl restart waydroid-container │ Fix frozen or stuck Waydroid Android container
+[ERROR]    │ fc-cache -fv                                   │ Fix missing or newly installed fonts not showing up
+[ERROR]    │ rm -f ~/.zcompdump && exec zsh                 │ Fix broken Zsh tab completions by rebuilding cache
+[FEDORA]   │ sudo dnf install <package>                     │ Install a package on Fedora Linux
+[FEDORA]   │ sudo dnf remove <package>                      │ Uninstall a package on Fedora Linux
+[FEDORA]   │ dnf search <keyword>                           │ Search Fedora repositories for a package
+[FEDORA]   │ dnf provides */<binary_or_file>                │ Find which Fedora package provides a missing command/file
+[FEDORA]   │ flatpak list --app                             │ List all installed Flatpak applications
+[FEDORA]   │ flatpak uninstall --unused                     │ Remove unused Flatpak runtimes to free disk space
+[DISK]     │ df -h                                          │ Show free and used disk space on all mounted drives
+[DISK]     │ du -sh * | sort -hr | head -n 20               │ Find the 20 largest files/folders in current directory
+[DISK]     │ find . -type f -size +100M                     │ Find all files larger than 100MB in current directory
+[DISK]     │ sudo journalctl --vacuum-size=200M             │ Clean old systemd logs to free up disk space
+[DISK]     │ sudo dnf clean all                             │ Clean cached DNF package files to free disk space
+[DISK]     │ lsblk -f                                       │ List all disks, partitions, filesystems, and mount points
+[PROCESS]  │ ps aux --sort=-%mem | head -n 15               │ Show top 15 processes using the most RAM memory
+[PROCESS]  │ ps aux --sort=-%cpu | head -n 15               │ Show top 15 processes using the most CPU
+[PROCESS]  │ pkill -f <process_name>                        │ Kill/stop a hanging process by its name
+[PROCESS]  │ xkill                                          │ Click on any frozen GUI window to force close it
+[NETWORK]  │ ip -br addr                                    │ Show clean summary of IP addresses and network interfaces
+[NETWORK]  │ ping -c 4 1.1.1.1                              │ Test raw internet connectivity (bypassing DNS)
+[NETWORK]  │ curl -I https://example.com                    │ Check HTTP response headers and status code of a URL
+[NETWORK]  │ curl -s ifconfig.me                            │ Show your public external IP address
+[NETWORK]  │ sudo firewall-cmd --list-all                   │ Show active Fedora firewall rules and open ports
+[GIT]      │ git status -sb                                 │ Show concise git branch and modified files status
+[GIT]      │ git log --oneline --graph --decorate -n 15     │ Show visual commit history graph
+[GIT]      │ git reset --soft HEAD~1                        │ Undo last git commit but keep all file changes staged
+[GIT]      │ git stash push -u -m "wip"                     │ Stash all current changes including untracked files
+[GIT]      │ git restore <file>                             │ Discard local uncommitted changes in a file
+[FILES]    │ grep -rnI "<text>" .                           │ Search for text inside all files in current directory
+[FILES]    │ find . -iname "*<name>*"                       │ Find files or folders by name (case-insensitive)
+[FILES]    │ tar -czvf archive.tar.gz <folder>              │ Compress a folder into a .tar.gz archive
+[FILES]    │ rsync -avhP <src>/ <dest>/                     │ Copy/sync folders safely with progress bar and resume
+EOF
+
+    if [[ -x "$ASTRO_ROOT/bin/term-theme" ]]; then
+        printf '[HAVIK]   │ %-46s │ %s\n' 'term-theme' 'Browse, preview and apply a Ptyxis terminal theme'
+        printf '[HAVIK]   │ %-46s │ %s\n' 'term-theme list' 'List all available Ptyxis terminal themes'
+    fi
+
+    # Append all 6,800+ global commands & examples (including tools not installed locally)
+    if [[ -x "$ASTRO_ROOT/bin/astro-howto" ]]; then
+        "$ASTRO_ROOT/bin/astro-howto" --export-fzf 2>/dev/null || true
+    fi
+
+    # Also append installed system command descriptions from apropos (section 1 & 8)
+    apropos -s 1,8 . 2>/dev/null | awk -F' - ' '
+        NF >= 2 {
+            cmd = $1
+            sub(/ \(.*$/, "", cmd)
+            gsub(/^[ \t]+|[ \t]+$/, "", cmd)
+            desc = $2
+            if (length(cmd) > 0 && length(cmd) < 35 && cmd !~ /,/) {
+                printf "[LINUX]    │ %-46s │ %s\n", cmd, desc
+            }
+        }
+    ' | sort -u || true
+}
+
+preview_entry() {
+    local line="$*"
+    local cat cmd desc base_cmd
+    cat=$(printf '%s' "$line" | awk -F'│' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1}')
+    cmd=$(printf '%s' "$line" | awk -F'│' '{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2}')
+    desc=$(printf '%s' "$line" | awk -F'│' '{gsub(/^[ \t]+|[ \t]+$/, "", $3); print $3}')
+    base_cmd=$(printf '%s' "$cmd" | awk '{print $1}')
+    if [[ "$base_cmd" == "sudo" ]]; then
+        base_cmd=$(printf '%s' "$cmd" | awk '{print $2}')
+    fi
+
+    printf '\033[1;36m╭──────────────────────────────────────────────────────────────╮\033[0m\n'
+    printf '\033[1;36m│\033[0m  \033[1;35m%s\033[0m \033[1;32m%s\033[0m\n' "$cat" "$cmd"
+    printf '\033[1;36m╰──────────────────────────────────────────────────────────────╯\033[0m\n'
+    printf '  \033[1;33mPurpose:\033[0m  %s\n' "$desc"
+    printf '  \033[1;33mAction:\033[0m   Press \033[1;32mEnter\033[0m to place this command on your prompt.\n'
+    printf '\033[1;34m────────────────────────────────────────────────────────────────\033[0m\n'
+
+    # Never run arbitrary catalog commands when browsing.
+    if [[ $base_cmd == term-theme ]]; then
+        "$ASTRO_ROOT/bin/term-theme" --help
+    elif [[ $base_cmd =~ ^[a-zA-Z0-9_.+-]+$ ]] && command -v man >/dev/null; then
+        MANWIDTH=64 man -- "$base_cmd" 2>/dev/null | head -35 || true
+    fi
+}
+
+case "${1:-}" in
+    --list)
+        emit_catalog
+        ;;
+    --preview)
+        shift
+        preview_entry "$@"
+        ;;
+    *)
+        emit_catalog
+        ;;
+esac

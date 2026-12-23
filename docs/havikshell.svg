@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 184" width="184" height="184" role="img" aria-labelledby="title">
+<title id="title">HavikShell smiling over a terminal prompt</title>
+<defs>
+<linearGradient id="rim" x1="0" y1="0" x2="0.9" y2="1">
+<stop stop-color="#52edf4"/><stop offset=".52" stop-color="#548dff"/><stop offset="1" stop-color="#bf84ff"/>
+</linearGradient>
+<linearGradient id="tile" x1="0" y1="0" x2="0.8" y2="1">
+<stop stop-color="#263f6b"/><stop offset="1" stop-color="#131729"/>
+</linearGradient>
+</defs>
+<rect x="5" y="5" width="174" height="174" rx="46" fill="url(#tile)" stroke="url(#rim)" stroke-width="6"/>
+<g transform="translate(10 9) scale(.89)">
+<g fill="#d69b67" stroke="#281e2e" stroke-width="5">
+<circle cx="46" cy="49" r="23"/><circle cx="138" cy="49" r="23"/>
+</g>
+<g fill="#9a5946"><circle cx="46" cy="49" r="13"/><circle cx="138" cy="49" r="13"/></g>
+<path d="M32 103Q33 36 92 32Q151 36 152 103Q151 140 92 143Q33 140 32 103" fill="#e6aa73"/>
+<ellipse cx="92" cy="103" rx="42" ry="29" fill="#ffdaab"/>
+<g fill="#281e2e"><ellipse cx="61" cy="77" rx="7" ry="9"/><ellipse cx="123" cy="77" rx="7" ry="9"/><path d="M78 91C78 83 106 83 106 91Q103 102 92 103Q81 102 78 91"/></g>
+<g fill="white"><circle cx="59" cy="74" r="2.5"/><circle cx="121" cy="74" r="2.5"/></g>
+<path d="M92 100V110M73 105Q80 118 92 110Q104 118 111 105" stroke="#422737" stroke-width="4" stroke-linecap="round" fill="none"/>
+<rect x="23" y="123" width="138" height="45" rx="10" fill="#111b32" stroke="#668cee" stroke-width="3"/>
+<path d="M56 135L69 145L56 155M82 155H109" stroke="#73edff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<g fill="#f3c08c"><ellipse cx="42" cy="125" rx="12" ry="9"/><ellipse cx="142" cy="125" rx="12" ry="9"/></g>
+</g>
+</svg>

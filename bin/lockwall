@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+# lockwall - easily set GDM lock screen wallpaper
+show_lockwall_help() {
+    echo "Usage: lockwall [OPTIONS] /path/to/image"
+    echo "       lockwall --uninstall"
+    echo ""
+    echo "Options:"
+    echo "  --resize 0..6 (default: 2)   Resize/alignment mode"
+    echo "  --css 'css rule'             Custom CSS for #lockDialogGroup"
+    echo "  --uninstall                  Restore default GDM theme"
+    echo "  -h, --h, --help              Show this help message"
+    echo ""
+    echo "Examples:"
+    echo "  lockwall ~/Pictures/photo/wall01.jpeg"
+    echo "  lockwall --resize 2 ~/Pictures/photo/wall01.jpeg"
+}
+
+if [ "$#" -eq 0 ]; then
+    show_lockwall_help
+    exit 1
+fi
+
+case "$1" in
+    -h|--h|--help|help)
+        show_lockwall_help
+        exit 0
+        ;;
+esac
+
+# Locate the set-gdm-wallpaper executable
+SCRIPT=""
+if [ -x "/usr/local/bin/set-gdm-wallpaper" ]; then
+    SCRIPT="/usr/local/bin/set-gdm-wallpaper"
+elif [ -x "$HOME/.local/bin/set-gdm-wallpaper" ]; then
+    SCRIPT="$HOME/.local/bin/set-gdm-wallpaper"
+else
+    echo "Review extras/set-gdm-wallpaper and install the Fedora helper separately."
+    exit 1
+fi
+
+exec sudo "$SCRIPT" "$@"

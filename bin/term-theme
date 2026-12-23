@@ -1,0 +1,169 @@
+#!/usr/bin/python3
+"""Switch the default Ptyxis profile to a built-in palette."""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+PALETTES = '/org/gnome/Ptyxis/palettes/'
+
+def resources():
+    # Some distributions build gresource without support for ELF executables.
+    # GLib can still read the embedded GVariant resource data directly.
+    binary = Path(shutil.which('ptyxis')).read_bytes()
+    start = binary.find(b'GVariant' + bytes(4))
+    while start >= 0:
+        try:
+            bundle = Gio.Resource.new_from_data(GLib.Bytes.new(binary[start:]))
+            names = bundle.enumerate_children(PALETTES, 0)
+            return bundle, [name[:-8] for name in names if name.endswith('.palette')]
+        except GLib.Error:
+            start = binary.find(b'GVariant' + bytes(4), start + 1)
+    sys.exit('No built-in palettes found in this Ptyxis version.')
+
+
+def key(name):
+    return ''.join(c for c in name.casefold() if c.isalnum())
+
+def preview(name):
+    import configparser
+    import os
+    import textwrap
+    bundle, names = resources()
+    if name not in names:
+        sys.exit('Unknown theme.')
+    data = bundle.lookup_data(PALETTES + name + '.palette', 0).get_data().decode()
+    cfg = configparser.ConfigParser(strict=False)
+    cfg.read_string(data)
+    section = 'Palette'
+    if 'Dark' in cfg:
+        style = Gio.Settings.new('org.gnome.Ptyxis').get_string('interface-style')
+        if style not in ('dark', 'light'):
+            style = Gio.Settings.new('org.gnome.desktop.interface').get_string('color-scheme')
+        section = 'Dark' if style.endswith('dark') else 'Light'
+    p = cfg[section]
+    bg, fg = p['Background'], p['Foreground']
+    colors = [p[f'Color{i}'] for i in range(16)]
+    width = max(18, int(os.getenv('FZF_PREVIEW_COLUMNS', '44')) - 2)
+
+    def rgb(hexcode):
+        return bytes.fromhex(hexcode[1:])
+
+    def paint(color, background=False):
+        return '\033[%d;2;%d;%d;%dm' % (48 if background else 38, *rgb(color))
+
+    def luminance(color):
+        channels = [x / 255 for x in rgb(color)]
+        return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
+                   for v, w in zip(channels, (.2126, .7152, .0722)))
+
+    def contrast(color):
+        low, high = sorted([luminance(bg), luminance(color)])
+        return (high + .05) / (low + .05)
+
+    def sample(*parts):
+        line = paint(bg)
+        room = width
+        for color, word in parts:
+            line += paint(color) + word[:room]
+            room -= min(room, len(word))
+        print(line + ' ' * room + '\033[0m')
+
+    print(f'\033[1;36m{name}\033[0m')
+    tone = 'Dark' if luminance(bg) < .18 else 'Light'
+    print(f'{tone} background  {bg}   Text  {fg}\n')
+    sample((fg, '  demo '), (colors[4], '~/projects '), (colors[5], 'main'))
+    sample((colors[2], '  ❯ '), (colors[6], 'git '), (fg, 'status '), (colors[3], '--short'))
+    sample((colors[1], '   M '), (fg, 'README.md'))
+    sample((colors[2], '   A '), (colors[12], 'src/theme.py'))
+    print()
+    for offset, label in [(0, 'Normal'), (8, 'Bright')]:
+        print(label, ''.join(paint(c, True) + ' ' * min(4, max(1, (width-7)//8))
+                             for c in colors[offset:offset+8]) + '\033[0m')
+    print(f'\nText contrast  {contrast(fg):.1f}:1')
+    print(f'Blue  {contrast(colors[4]):.1f}:1    Bright blue  {contrast(colors[12]):.1f}:1')
+    note = ('Blue paths may be hard to read.' if contrast(colors[4]) < 4.5
+            else 'Blue paths stand out against the background.')
+    if contrast(colors[12]) < 4.5:
+        note += ' Bold blue aliases may also be hard to read.' if contrast(colors[4]) < 4.5 else ' Bold blue aliases may be hard to read.'
+    else:
+        note += ' Bold blue aliases have good contrast.'
+    print(textwrap.fill(note, width))
+
+
+def pick(names, current):
+    import os
+    import shlex
+    if not shutil.which('fzf'):
+        sys.exit('Install fzf to use the picker, or run term-theme list.')
+    ordered = sorted(names, key=lambda n: (n != current, n.casefold()))
+    rows = [n + ('  ✓ current' if n == current else '') for n in ordered]
+    script = shlex.quote(os.path.realpath(__file__))
+    result = subprocess.run([
+        'fzf', '--layout=reverse', '--height=85%', '--border=rounded', '--no-multi',
+        '--prompt=Find Theme ❯ ', '--header=↑↓ Browse  ·  Enter Apply  ·  Esc Cancel',
+        '--preview=' + script + ' --preview {}',
+        '--preview-window=right:55%:wrap:<80(down:65%:wrap)',
+    ], input='\n'.join(rows), text=True, stdout=subprocess.PIPE)
+    if result.returncode in (1, 130):
+        return None
+    if result.returncode:
+        sys.exit('Theme picker failed. No changes made.')
+    return ordered[rows.index(result.stdout.rstrip('\n'))]
+
+
+def main(args):
+    if len(args) == 2 and args[0] == '--preview':
+        preview(args[1].removesuffix('  ✓ current'))
+        return
+    if args in (['-h'], ['--help']):
+        print('term-theme       Browse themes and preview colors\n'
+              '                 Enter applies the selection. Esc cancels.\n'
+              'term-theme list  Print all available themes')
+        return
+    theme = None
+    if args != ['current']:
+        _, names = resources()
+        if args in (['list'], ['--list']):
+            print(*sorted(names, key=str.casefold), sep='\n')
+            return
+        if args:
+            wanted = key(' '.join(args))
+            wanted = {'mocha': 'catppuccinmocha', 'tokyo': 'tokyonight'}.get(wanted, wanted)
+            matches = [name for name in names if key(name) == wanted]
+            if len(matches) > 1 and ' '.join(args) in matches:
+                matches = [' '.join(args)]
+            if len(matches) != 1:
+                sys.exit('Unknown or ambiguous theme. Run term-theme list for available names.')
+            theme = matches[0]
+    uuid = Gio.Settings.new('org.gnome.Ptyxis').get_string('default-profile-uuid')
+    if not uuid:
+        sys.exit('Open Ptyxis and select a default profile first.')
+    profile = Gio.Settings.new_with_path('org.gnome.Ptyxis.Profile', f'/org/gnome/Ptyxis/Profiles/{uuid}/')
+    if not args:
+        theme = pick(names, profile.get_string('palette'))
+        if theme is None:
+            return
+    if theme:
+        profile.delay()
+        if not (profile.set_string('palette', theme) and profile.set_boolean('bold-is-bright', True)):
+            sys.exit('Cannot write Ptyxis settings.')
+        profile.apply()
+        Gio.Settings.sync()
+        profile = Gio.Settings.new_with_path('org.gnome.Ptyxis.Profile', f'/org/gnome/Ptyxis/Profiles/{uuid}/')
+        if profile.get_string('palette') != theme or not profile.get_boolean('bold-is-bright'):
+            sys.exit('Ptyxis did not save the requested settings.')
+    print(profile.get_string('label') or uuid, '—', profile.get_string('palette'),
+          '— bold-is-bright', str(profile.get_boolean('bold-is-bright')).lower())
+
+if __name__ == '__main__':
+    if sys.argv[1:] not in (['--help'], ['-h']):
+        if not shutil.which('ptyxis'):
+            sys.exit('Install native Ptyxis to browse terminal themes.')
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            sys.exit('Install Python GObject bindings for the theme picker.')
+        if not Gio.SettingsSchemaSource.get_default().lookup('org.gnome.Ptyxis', True):
+            sys.exit('The native Ptyxis settings schema is missing.')
+    main(sys.argv[1:])

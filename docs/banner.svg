@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="276" viewBox="0 0 1120 276" role="img" aria-labelledby="title desc">
+<title id="title">HavikShell</title>
+<desc id="desc">A smiling quokka at a terminal, with a constellation and the words Bash and Zsh for Linux.</desc>
+<defs>
+  <linearGradient id="night" x2="1" y2="0.5">
+    <stop stop-color="#14162a"/><stop offset=".56" stop-color="#202239"/><stop offset="1" stop-color="#302749"/>
+  </linearGradient>
+  <radialGradient id="glow"><stop stop-color="#94e2d5" stop-opacity=".15"/><stop offset="1" stop-color="#94e2d5" stop-opacity="0"/></radialGradient>
+  <path id="star" d="M0 -9 Q0 0 9 0 Q0 0 0 9 Q0 0 -9 0 Q0 0 0 -9Z"/>
+  <clipPath id="panel"><rect width="1120" height="276" rx="24"/></clipPath>
+</defs>
+<g clip-path="url(#panel)">
+<rect width="1120" height="276" fill="url(#night)"/>
+<circle cx="155" cy="138" r="200" fill="url(#glow)"/>
+<g fill="none" stroke="#cba6f7" stroke-width="1.5" opacity=".22">
+  <circle cx="1078" cy="309" r="265"/><circle cx="1078" cy="309" r="236"/><circle cx="1078" cy="309" r="207"/>
+  <path d="M794 64L861 99L939 56L1031 89L1071 165L995 209L936 171L861 99"/>
+</g>
+<g fill="#cba6f7"><circle cx="794" cy="64" r="3"/><circle cx="861" cy="99" r="4"/><circle cx="1031" cy="89" r="5"/><circle cx="995" cy="209" r="4"/><circle cx="936" cy="171" r="3"/><circle cx="1071" cy="165" r="3"/></g>
+<g fill="#94e2d5"><use href="#star" x="939" y="56"/><use href="#star" x="873" y="211"/><use href="#star" x="48" y="58"/></g>
+<g fill="#f9e2af"><use href="#star" x="1018" y="148"/><use href="#star" x="235" y="39"/></g>
+<g transform="translate(53 33) scale(1.14)">
+<rect x="4" y="4" width="176" height="176" rx="46" fill="#1e1e2e"/>
+<g fill="#d69b67" stroke="#281e2e" stroke-width="5">
+<circle cx="46" cy="49" r="23"/><circle cx="138" cy="49" r="23"/>
+</g>
+<g fill="#9a5946"><circle cx="46" cy="49" r="13"/><circle cx="138" cy="49" r="13"/></g>
+<path d="M32 103Q33 36 92 32Q151 36 152 103Q151 140 92 143Q33 140 32 103" fill="#e6aa73"/>
+<ellipse cx="92" cy="103" rx="42" ry="29" fill="#ffdaab"/>
+<g fill="#281e2e"><ellipse cx="61" cy="77" rx="7" ry="9"/><ellipse cx="123" cy="77" rx="7" ry="9"/><path d="M78 91C78 83 106 83 106 91Q103 102 92 103Q81 102 78 91"/></g>
+<g fill="white"><circle cx="59" cy="74" r="2.5"/><circle cx="121" cy="74" r="2.5"/></g>
+<path d="M92 100V110M73 105Q80 118 92 110Q104 118 111 105" stroke="#422737" stroke-width="4" stroke-linecap="round" fill="none"/>
+<rect x="23" y="123" width="138" height="45" rx="10" fill="#313244"/>
+<path d="M56 135L69 145L56 155M82 155H109" stroke="#94e2d5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<g fill="#f3c08c"><ellipse cx="42" cy="125" rx="12" ry="9"/><ellipse cx="142" cy="125" rx="12" ry="9"/></g>
+
+</g>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="301" y="73" font-weight="bold" font-size="17" letter-spacing="3.5" fill="#94e2d5">LINUX   /   BASH + ZSH</text>
+<text x="295" y="159" font-size="76" font-weight="bold" letter-spacing="-4" fill="#f0f1fc">Havik<tspan fill="#94e2d5">Shell</tspan></text>
+<text x="301" y="210" font-family="DejaVu Sans Mono, monospace" font-size="22" fill="#cdd6f4"><tspan fill="#cba6f7">❯</tspan> Less typing. More tinkering.</text>
+</g></g></svg>

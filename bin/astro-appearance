@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Save and restore only the Ptyxis preferences managed by HavikShell."""
+import json
+import sys
+import shutil
+import subprocess
+from pathlib import Path
+from gi.repository import Gio, GLib
+
+path = Path.home() / '.local/state/astro-shell/appearance.json'
+schema = 'org.gnome.Ptyxis'
+if not Gio.SettingsSchemaSource.get_default().lookup(schema, True):
+    sys.exit('Install native Ptyxis to use HavikShell appearance.')
+app = Gio.Settings.new(schema)
+restore = sys.argv[1:] == ['--restore']
+saved = json.loads(path.read_text()) if path.exists() else {}
+preset_file = Path(__file__).resolve().parent.parent / 'config/ptyxis.json'
+preset = 'developer' if preset_file.exists() else 'default'
+if saved and not restore and saved.get('preset', 'default') == preset:
+    sys.exit(0)
+uuid = saved.get('uuid') or app.get_string('default-profile-uuid')
+if not uuid:
+    sys.exit('Open Ptyxis once, then run astro-appearance.')
+profile = Gio.Settings.new_with_path(schema+'.Profile', f'/org/gnome/Ptyxis/Profiles/{uuid}/')
+settings = [(app, {'font-name':'JetBrainsMono Nerd Font Mono 11','use-system-font':False,
+                   'interface-style':'dark','audible-bell':False,'visual-bell':False,
+                   'default-columns':105,'default-rows':32,'restore-session':False}),
+            (profile, {'palette':'Catppuccin Mocha','bold-is-bright':True,
+                       'preserve-directory':'always','opacity':1.0})]
+if preset == 'developer' and not restore:
+    config = json.loads(preset_file.read_text())
+    if shutil.which('fc-match'):
+        family = subprocess.check_output(['fc-match', '-f', '%{family}', 'JetBrains Mono'], text=True)
+        if 'JetBrains Mono' not in family.split(','):
+            config['app']['font-name'] = 'JetBrainsMono Nerd Font Mono 11'
+    settings = [(app, config['app']), (profile, config['profile'])]
+# On a preset switch, restore settings specific to the previous preset.
+if restore or saved:
+    for obj, changes in settings:
+        for key in obj.props.settings_schema.list_keys():
+            if key in saved and key not in ('preset', 'uuid') and key not in changes:
+                changes[key] = None
+if not restore:
+    saved.update(uuid=uuid, preset=preset)
+    for obj, changes in settings:
+        for key in changes:
+            if key not in saved and key in obj.props.settings_schema.list_keys():
+                original = obj.get_user_value(key)
+                saved[key] = original.print_(True) if original is not None else None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(saved))
+for obj, changes in settings:
+    for k, v in changes.items():
+        if k not in saved or k not in obj.props.settings_schema.list_keys():
+            continue
+        reverting = restore or v is None
+        if reverting and saved[k] is None:
+            obj.reset(k)
+        else:
+            kind = obj.get_value(k).get_type_string()
+            value = GLib.Variant.parse(GLib.VariantType.new(kind),saved[k],None,None) if reverting else GLib.Variant(kind,v)
+            obj.set_value(k,value)
+Gio.Settings.sync()
+if restore:
+    path.unlink()

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")/usr/lib/havikshell
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${1:-}" = --cli ]; then
+    if [ "${1:-}" = --cli ]; then shift; fi
+    exec bash "$base/install.sh" "$@"
+fi
+if ! "$base/havikshell-setup" "$@"; then
+    msg='HavikShell Setup needs GTK 3, VTE 2.91 and a regular desktop account. Open this AppImage in a terminal with --cli to use the text installer.'
+    echo "$msg" >&2
+    if command -v zenity >/dev/null; then zenity --error --text="$msg"; fi
+    exit 1
+fi

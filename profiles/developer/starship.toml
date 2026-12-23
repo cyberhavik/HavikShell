@@ -1,0 +1,122 @@
+# ============================================================
+# ASTRO FUTURISTIC STARSHIP PROMPT CONFIGURATION
+# ============================================================
+
+add_newline = true
+command_timeout = 1000
+
+format = """
+[╭─](bold cyan) $username[✦](bold purple)$hostname $directory$git_branch$git_status$nodejs$python$rust$golang$deno$c$java$docker_context
+[╰─](bold cyan)$character"""
+
+right_format = """$status$cmd_duration$jobs$time"""
+
+[username]
+show_always = true
+style_user = "bold cyan"
+style_root = "bold red"
+format = "[◈ $user]($style)"
+
+[hostname]
+ssh_only = false
+style = "bold blue"
+format = "[$hostname]($style)"
+
+[directory]
+style = "bold bright-cyan"
+format = " [📂 $path]($style)[$read_only]($read_only_style) "
+truncation_length = 4
+truncate_to_repo = false
+read_only = " "
+read_only_style = "bold red"
+
+[directory.substitutions]
+"Documents" = "󰈙 Docs"
+"Downloads" = " Downloads"
+"Desktop" = " Desktop"
+"Music" = " Music"
+"Pictures" = " Pictures"
+"Videos" = " Videos"
+"Games" = " Games"
+".config" = " .config"
+
+[git_branch]
+symbol = " "
+style = "bold purple"
+format = "[on](dimmed white) [$symbol$branch]($style) "
+
+[git_status]
+style = "bold yellow"
+format = '([\[$all_status$ahead_behind\]]($style) )'
+conflicted = "⚡"
+ahead = "⇡${count}"
+behind = "⇣${count}"
+diverged = "⇕⇡${ahead_count}⇣${behind_count}"
+untracked = "?${count}"
+stashed = "📦"
+modified = "!${count}"
+staged = "+${count}"
+renamed = "»${count}"
+deleted = "✘${count}"
+
+[nodejs]
+symbol = " "
+style = "bold green"
+format = "[$symbol($version )]($style)"
+
+[python]
+symbol = " "
+style = "bold yellow"
+format = '[${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
+
+[rust]
+symbol = " "
+style = "bold red"
+format = "[$symbol($version )]($style)"
+
+[golang]
+symbol = " "
+style = "bold cyan"
+format = "[$symbol($version )]($style)"
+
+[c]
+symbol = " "
+style = "bold blue"
+format = "[$symbol($version )]($style)"
+
+[java]
+symbol = " "
+style = "bold red"
+format = "[$symbol($version )]($style)"
+
+[docker_context]
+symbol = " "
+style = "bold blue"
+format = "[$symbol$context ]($style)"
+
+[cmd_duration]
+min_time = 500
+style = "bold yellow"
+format = "[⏱ $duration]($style) "
+
+[jobs]
+symbol = "⚙ "
+style = "bold bright-purple"
+format = "[$symbol$number]($style) "
+
+[status]
+disabled = false
+style = "bold red"
+symbol = "✘ "
+format = "[$symbol$status]($style) "
+
+[time]
+disabled = false
+time_format = "%H:%M:%S"
+style = "dimmed cyan"
+format = "[⌚ $time]($style)"
+
+[character]
+success_symbol = "[❯](bold bright-green)[❯](bold cyan)"
+error_symbol = "[❯](bold bright-red)[❯](bold red)"
+vimcmd_symbol = "[❮](bold bright-purple)[❮](bold cyan)"

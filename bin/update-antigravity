@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Safe updater for Google Antigravity (Desktop App, IDE, and CLI)
+# Usage:
+#   update-antigravity                # Update CLI, IDE, and App (stages App if running)
+#   update-antigravity --check        # Check installed vs latest versions only
+#   update-antigravity --wait         # Wait until App closes, then apply staged/latest update
+#   update-antigravity --app          # Only Desktop App
+#   update-antigravity --ide          # Only Antigravity IDE
+#   update-antigravity --cli          # Only Antigravity CLI (agy)
+#   update-antigravity --rollback     # Restore previous Desktop App / IDE backup
+# ==============================================================================
+
+set -euo pipefail
+
+DOWNLOAD_PAGE="https://antigravity.google/download"
+APP_DIR="$HOME/.local/opt/antigravity"
+APP_BAK="$HOME/.local/opt/antigravity.bak"
+IDE_DIR="$HOME/.local/share/antigravity-ide"
+IDE_BAK="$HOME/.local/share/antigravity-ide.bak"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/antigravity-updater/staged"
+APP_LOG_DIR="$HOME/.config/Antigravity/logs"
+DESKTOP_FILE="$HOME/.local/share/applications/antigravity.desktop"
+
+MODE="all"       # all | check | app | ide | cli | rollback
+WAIT_CLOSE=false
+
+# Colors (only when stdout is a TTY)
+if [[ -t 1 ]]; then
+  GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'
+  CYAN='\033[0;36m'; BOLD='\033[1m'; DIM='\033[2m'; RESET='\033[0m'
+else
+  GREEN=''; YELLOW=''; RED=''; CYAN=''; BOLD=''; DIM=''; RESET=''
+fi
+
+info()  { printf "${CYAN}[info]${RESET} %s\n" "$*"; }
+ok()    { printf "${GREEN}[ ok ]${RESET} %s\n" "$*"; }
+warn()  { printf "${YELLOW}[warn]${RESET} %s\n" "$*"; }
+err()   { printf "${RED}[err ]${RESET} %s\n" "$*" >&2; }
+
+usage() {
+  sed -n '2,12p' "$0" | sed 's/^# \?//'
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check|-c)      MODE="check"; shift ;;
+    --app)           MODE="app"; shift ;;
+    --ide)           MODE="ide"; shift ;;
+    --cli)           MODE="cli"; shift ;;
+    --rollback)      MODE="rollback"; shift ;;
+    --wait|-w)       WAIT_CLOSE=true; shift ;;
+    --help|-h)       usage; exit 0 ;;
+    *)               err "Unknown option: $1"; usage; exit 1 ;;
+  esac
+done
+
+detect_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64) echo "linux-x64" ;;
+    aarch64|arm64) echo "linux-arm" ;;
+    *) err "Unsupported architecture: $(uname -m)"; exit 1 ;;
+  esac
+}
+
+ARCH="$(detect_arch)"
+
+is_app_running() {
+  pgrep -f "^${APP_DIR}/(antigravity|antigravity-app)( |$)" >/dev/null 2>&1
+}
+
+is_ide_running() {
+  pgrep -f "^${IDE_DIR}/antigravity-ide( |$)" >/dev/null 2>&1
+}
+
+current_app_version() {
+  if [[ -f "$APP_DIR/VERSION" ]]; then
+    cat "$APP_DIR/VERSION"
+    return
+  fi
+  if [[ -d "$APP_LOG_DIR" ]]; then
+    local v
+    v="$(grep -hoE 'Starting app \(v[0-9]+\.[0-9]+\.[0-9]+' "$APP_LOG_DIR"/* 2>/dev/null \
+      | tail -n 1 | sed 's/.*(v//' || true)"
+    if [[ -n "$v" ]]; then
+      echo "$v"
+      return
+    fi
+  fi
+  echo "unknown"
+}
+
+current_ide_version() {
+  local pj="$IDE_DIR/resources/app/product.json"
+  if [[ -f "$pj" ]]; then
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("ideVersion","unknown"))' "$pj" 2>/dev/null || echo "unknown"
+  else
+    echo "not installed"
+  fi
+}
+
+current_cli_version() {
+  if command -v agy >/dev/null 2>&1; then
+    agy --version 2>/dev/null | head -n 1 | tr -d '[:space:]' || echo "unknown"
+  else
+    echo "not installed"
+  fi
+}
+
+fetch_release_info() {
+  local py_script='
+import re, sys
+arch = sys.argv[1]
+html = sys.stdin.read()
+
+app_pat = rf"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+/{re.escape(arch)}/Antigravity\.tar\.gz"
+app_m = re.search(app_pat, html)
+if app_m:
+    print(f"APP_VERSION={app_m.group(1)}")
+    print(f"APP_URL={app_m.group(0)}")
+else:
+    print("APP_VERSION=")
+    print("APP_URL=")
+
+ide_pat = rf"https://edgedl\.me\.gvt1\.com/edgedl/release2/[^\"\x27 <>\\]+/antigravity/stable/([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+/{re.escape(arch)}/Antigravity%20IDE\.tar\.gz"
+ide_m = re.search(ide_pat, html)
+if ide_m:
+    print(f"IDE_VERSION={ide_m.group(1)}")
+    print(f"IDE_URL={ide_m.group(0)}")
+else:
+    print("IDE_VERSION=")
+    print("IDE_URL=")
+'
+  curl -fsSL "$DOWNLOAD_PAGE" | python3 -c "$py_script" "$ARCH"
+}
+
+version_eq() {
+  [[ -n "$1" && -n "$2" && "$1" == "$2" ]]
+}
+
+# Downloads archive to cache path if not already cached for this version,
+# then verifies it is a valid gzip tarball.
+download_verified() {
+  local label="$1" url="$2" dest="$3"
+  local tmp="${dest}.part"
+
+  mkdir -p "$CACHE_DIR"
+
+  # Reuse cached file only if its size matches remote Content-Length and tar verifies
+  if [[ -f "$dest" ]]; then
+    local remote_len local_len
+    remote_len="$(curl -fsSI "$url" | awk -F': ' 'tolower($1)=="content-length"{gsub(/\r/,"",$2); print $2}' | tail -n 1 || true)"
+    local_len="$(stat -c%s "$dest" 2>/dev/null || echo 0)"
+    if [[ -n "$remote_len" && "$local_len" == "$remote_len" ]]; then
+      if tar -tzf "$dest" >/dev/null 2>&1; then
+        ok "$label archive already downloaded & verified ($(numfmt --to=iec "$local_len"))"
+        return 0
+      fi
+    fi
+    rm -f "$dest"
+  fi
+
+  info "Downloading $label from:"
+  printf "       ${DIM}%s${RESET}\n" "$url"
+  curl -fL --progress-bar --retry 3 --retry-delay 2 -o "$tmp" "$url"
+
+  info "Verifying archive integrity..."
+  if ! tar -tzf "$tmp" >/dev/null 2>&1; then
+    rm -f "$tmp"
+    err "Downloaded $label archive is corrupted!"
+    return 1
+  fi
+
+  mv -f "$tmp" "$dest"
+  ok "$label verified and saved to $dest"
+}
+
+# Extracts tarball into a temporary directory beside target_dir,
+# unwraps a single top-level directory if present, validates executable,
+# backs up old target_dir -> bak_dir, and swaps atomically.
+extract_and_swap() {
+  local label="$1" archive="$2" target_dir="$3" bak_dir="$4" expected_bin="$5" version="$6"
+  local parent tmp_root payload
+
+  parent="$(dirname "$target_dir")"
+  mkdir -p "$parent"
+  tmp_root="$(mktemp -d "${parent}/.antigravity-update.XXXXXX")"
+  trap '[[ -n "${tmp_root:-}" ]] && rm -rf "$tmp_root"' RETURN
+
+  info "Extracting $label v${version}..."
+  tar -xzf "$archive" -C "$tmp_root"
+
+  # Handle either a single top-level folder or flat contents
+  local entries
+  mapfile -t entries < <(find "$tmp_root" -mindepth 1 -maxdepth 1)
+  if [[ ${#entries[@]} -eq 1 && -d "${entries[0]}" ]]; then
+    payload="${entries[0]}"
+  else
+    payload="$tmp_root"
+  fi
+
+  local found_bin="" cand
+  IFS='|' read -ra _cands <<< "$expected_bin"
+  for cand in "${_cands[@]}"; do
+    if [[ -f "$payload/$cand" ]]; then
+      found_bin="$cand"
+      break
+    fi
+  done
+
+  if [[ -z "$found_bin" ]]; then
+    err "Expected binary (${expected_bin//|/ or }) not found inside extracted $label archive!"
+    return 1
+  fi
+  chmod +x "$payload/$found_bin"
+  # Keep 'antigravity' symlink if newer releases ship 'antigravity-app'
+  if [[ "$found_bin" == "antigravity-app" && ! -e "$payload/antigravity" ]]; then
+    ln -s "antigravity-app" "$payload/antigravity"
+  fi
+  echo "$version" > "$payload/VERSION"
+
+  # Atomic-ish swap with rollback backup
+  rm -rf "$bak_dir"
+  if [[ -d "$target_dir" ]]; then
+    mv "$target_dir" "$bak_dir"
+  fi
+
+  if ! mv "$payload" "$target_dir"; then
+    err "Failed to move new $label into $target_dir — restoring backup!"
+    [[ -d "$bak_dir" ]] && mv "$bak_dir" "$target_dir"
+    return 1
+  fi
+
+  rm -rf "$tmp_root"
+  trap - RETURN
+  ok "$label updated to v${version} (backup kept at $bak_dir)"
+}
+
+do_rollback() {
+  local did=false
+  if [[ -d "$APP_BAK" ]]; then
+    if is_app_running; then
+      err "Close Google Antigravity before rolling back."
+      exit 1
+    fi
+    local tmp_old="${APP_DIR}.rolledback"
+    rm -rf "$tmp_old"
+    [[ -d "$APP_DIR" ]] && mv "$APP_DIR" "$tmp_old"
+    mv "$APP_BAK" "$APP_DIR"
+    rm -rf "$tmp_old"
+    if [[ -f "$DESKTOP_FILE" ]]; then
+      local real_bin="$APP_DIR/antigravity"
+      [[ -f "$APP_DIR/antigravity-app" ]] && real_bin="$APP_DIR/antigravity-app"
+      sed -i "s|^Exec=.*|Exec=${real_bin} %F|" "$DESKTOP_FILE" 2>/dev/null || true
+    fi
+    ok "Rolled back Desktop App to v$(current_app_version)"
+    did=true
+  fi
+  if [[ -d "$IDE_BAK" ]]; then
+    if is_ide_running; then
+      err "Close Antigravity IDE before rolling back."
+      exit 1
+    fi
+    local tmp_old="${IDE_DIR}.rolledback"
+    rm -rf "$tmp_old"
+    [[ -d "$IDE_DIR" ]] && mv "$IDE_DIR" "$tmp_old"
+    mv "$IDE_BAK" "$IDE_DIR"
+    rm -rf "$tmp_old"
+    ok "Rolled back Antigravity IDE to v$(current_ide_version)"
+    did=true
+  fi
+  if ! $did; then
+    warn "No rollback backups found ($APP_BAK or $IDE_BAK)."
+  fi
+}
+
+update_cli() {
+  echo
+  printf "${BOLD}── Antigravity CLI (agy) ──────────────────────────────${RESET}\n"
+  if ! command -v agy >/dev/null 2>&1; then
+    warn "agy CLI not installed. Install with: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    return 0
+  fi
+  local before after
+  before="$(current_cli_version)"
+  info "Current CLI version: v${before}"
+  if agy update; then
+    after="$(current_cli_version)"
+    if [[ "$before" == "$after" ]]; then
+      ok "CLI is already up to date (v${after})"
+    else
+      ok "CLI updated: v${before} -> v${after}"
+    fi
+  else
+    warn "agy update returned non-zero status"
+  fi
+}
+
+update_app() {
+  local cur="$1" latest="$2" url="$3"
+  echo
+  printf "${BOLD}── Antigravity Desktop App ────────────────────────────${RESET}\n"
+  info "Installed: v${cur}  |  Latest: v${latest}  (${ARCH})"
+
+  if [[ -z "$latest" || -z "$url" ]]; then
+    err "Could not detect latest Desktop App download URL from $DOWNLOAD_PAGE"
+    return 1
+  fi
+
+  if version_eq "$cur" "$latest"; then
+    ok "Desktop App is already up to date (v${cur})"
+    return 0
+  fi
+
+  local archive="$CACHE_DIR/Antigravity-${latest}-${ARCH}.tar.gz"
+  download_verified "Desktop App v${latest}" "$url" "$archive"
+
+  if is_app_running; then
+    if $WAIT_CLOSE; then
+      info "Waiting for Google Antigravity to close before applying update..."
+      while is_app_running; do
+        sleep 2
+      done
+    else
+      warn "Desktop App is currently running — NOT overwriting live files."
+      info "Update is staged and verified at:"
+      printf "       ${DIM}%s${RESET}\n" "$archive"
+      info "Close Antigravity and run: update-antigravity --app"
+      info "(Or run: update-antigravity --wait  before closing it.)"
+      return 0
+    fi
+  fi
+
+  extract_and_swap "Desktop App" "$archive" "$APP_DIR" "$APP_BAK" "antigravity-app|antigravity" "$latest"
+  rm -f "$archive"
+
+  # Ensure desktop launcher points to the actual binary
+  if [[ -f "$DESKTOP_FILE" ]]; then
+    local real_bin="$APP_DIR/antigravity"
+    [[ -f "$APP_DIR/antigravity-app" ]] && real_bin="$APP_DIR/antigravity-app"
+    sed -i "s|^Exec=.*|Exec=${real_bin} %F|" "$DESKTOP_FILE" 2>/dev/null || true
+  fi
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Google Antigravity" "Updated safely to v${latest}. You can reopen it now." 2>/dev/null || true
+  fi
+}
+
+update_ide() {
+  local cur="$1" latest="$2" url="$3"
+  echo
+  printf "${BOLD}── Antigravity IDE ────────────────────────────────────${RESET}\n"
+  if [[ "$cur" == "not installed" ]]; then
+    info "Antigravity IDE not installed at $IDE_DIR (skipping)."
+    return 0
+  fi
+  info "Installed: v${cur}  |  Latest: v${latest}  (${ARCH})"
+
+  if [[ -z "$latest" || -z "$url" ]]; then
+    err "Could not detect latest IDE download URL from $DOWNLOAD_PAGE"
+    return 1
+  fi
+
+  if version_eq "$cur" "$latest"; then
+    ok "Antigravity IDE is already up to date (v${cur})"
+    return 0
+  fi
+
+  local archive="$CACHE_DIR/AntigravityIDE-${latest}-${ARCH}.tar.gz"
+  download_verified "Antigravity IDE v${latest}" "$url" "$archive"
+
+  if is_ide_running; then
+    warn "Antigravity IDE is currently running — update staged at $archive"
+    info "Close Antigravity IDE and run: update-antigravity --ide"
+    return 0
+  fi
+
+  extract_and_swap "Antigravity IDE" "$archive" "$IDE_DIR" "$IDE_BAK" "antigravity-ide" "$latest"
+  rm -f "$archive"
+}
+
+main() {
+  if [[ "$MODE" == "rollback" ]]; then
+    do_rollback
+    exit 0
+  fi
+
+  info "Checking latest releases from $DOWNLOAD_PAGE..."
+  local info_out APP_VERSION="" APP_URL="" IDE_VERSION="" IDE_URL="" k v
+  info_out="$(fetch_release_info)"
+  while IFS='=' read -r k v; do
+    case "$k" in
+      APP_VERSION) APP_VERSION="$v" ;;
+      APP_URL)     APP_URL="$v" ;;
+      IDE_VERSION) IDE_VERSION="$v" ;;
+      IDE_URL)     IDE_URL="$v" ;;
+    esac
+  done <<< "$info_out"
+
+  local CUR_APP CUR_IDE CUR_CLI
+  CUR_APP="$(current_app_version)"
+  CUR_IDE="$(current_ide_version)"
+  CUR_CLI="$(current_cli_version)"
+
+  if [[ "$MODE" == "check" ]]; then
+    echo
+    printf "${BOLD}Component                Installed       Latest          Status${RESET}\n"
+    printf "─────────────────────────────────────────────────────────────────\n"
+    printf "%-24s %-15s %-15s %s\n" "Desktop App" "v${CUR_APP}" "v${APP_VERSION:-?}" \
+      "$(version_eq "$CUR_APP" "$APP_VERSION" && echo "Up to date" || echo "Update available")"
+    printf "%-24s %-15s %-15s %s\n" "Antigravity IDE" "v${CUR_IDE}" "v${IDE_VERSION:-?}" \
+      "$(version_eq "$CUR_IDE" "$IDE_VERSION" && echo "Up to date" || echo "Update available")"
+    printf "%-24s %-15s %-15s %s\n" "Antigravity CLI (agy)" "v${CUR_CLI}" "(use agy update)" "Check via --cli"
+    echo
+    exit 0
+  fi
+
+  case "$MODE" in
+    all)
+      update_cli
+      update_ide "$CUR_IDE" "$IDE_VERSION" "$IDE_URL"
+      update_app "$CUR_APP" "$APP_VERSION" "$APP_URL"
+      ;;
+    cli) update_cli ;;
+    ide) update_ide "$CUR_IDE" "$IDE_VERSION" "$IDE_URL" ;;
+    app) update_app "$CUR_APP" "$APP_VERSION" "$APP_URL" ;;
+  esac
+
+  echo
+  ok "Done!"
+}
+
+main "$@"

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=HavikShell Setup
+GenericName=Terminal customization
+Comment=Set up Bash, Zsh and Ptyxis with HavikShell Setup
+Exec=havikshell-setup
+Icon=havikshell
+Categories=Utility;
+Keywords=Shell;Bash;Zsh;Terminal;HavikShell Setup;
+Terminal=false
+StartupNotify=false
+StartupWMClass=Havikshell-setup

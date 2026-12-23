@@ -1,0 +1,59 @@
+window, viewport, scrolledwindow { background: #212226; color: #f5f7fc; }
+window { font: 14px "Inter", "Cantarell", sans-serif; }
+headerbar { background: #2c2d32; border: 0; border-bottom: 1px solid #121318; box-shadow: none; color: #f7f8fb; min-height: 42px; padding: 0 10px; }
+headerbar .title { font-weight: bold; font-size: 15px; }
+headerbar button, #help { background: transparent; color: #dde3ee; border: none; padding: 3px; min-height: 23px; min-width: 23px; }
+headerbar button:hover, #help:hover { background: #43454c; }
+headerbar button.close:hover { background: #c74350; }
+#steps, #badge, #chip { color: #91ceff; font-weight: bold; font-size: 11px; border-radius: 18px; background: #2c4665; padding: 3px 9px; }
+#steps { font-size: 12px; padding: 5px 12px; }
+#hero { border: 2px dashed #507c9d; border-radius: 21px; padding: 14px; background: linear-gradient(135deg,#242e3b,#2d3037); }
+#title { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }
+#subtitle { color: #d1d6df; font-size: 13px; }
+#chip { background: #2b3b51; border: 1px solid #456b98; padding: 2px 10px; margin-top: 3px; }
+#heading { font-size: 16px; font-weight: bold; }
+#choice { font-size: 15px; font-weight: bold; }
+#muted { color: #bfc3ce; font-size: 13px; }
+button { background: #303238; border: 1px solid #464953; border-radius: 22px; padding: 8px 20px; min-height: 20px; color: #f2f5fb; box-shadow: none; text-shadow: none; }
+button:hover { background: #3c404a; }
+button:focus, checkbutton:focus { outline: 1px solid #a6d9ff; outline-offset: -4px; }
+#card { padding: 11px 15px; background: #2c2d32; border: 1px solid #3c3e45; border-radius: 12px; }
+#card:hover { background: #323640; border-color: #606b7e; }
+#card:checked { background: #253448; border-color: #498ff9; }
+#card:checked #muted { color: #c8d8ed; }
+#layers, #sliders, #code { border-radius: 11px; background: #2c486b; }
+#sliders { background: #403957; }
+#code { background: #254640; }
+#mark { min-width: 15px; min-height: 15px; border: 2px solid #727782; border-radius: 50%; font-size: 1px; }
+#card:checked #mark { background: #f6fbff; border-color: #428cff; box-shadow: inset 0 0 0 3px #428cff; }
+#primary { background: #2877ef; color: white; border-color: #498bff; font-weight: bold; padding: 8px 24px; }
+#primary:hover { background: #3788ff; }
+#primary:disabled { background: #414652; border-color: #555a65; color: #ddd; }
+#remove { color: #ff9a9f; background: transparent; border-color: #74454b; }
+#remove:hover { background: #532d36; }
+#plan { padding: 16px; background: #171b22; color: #dae9ff; font: 13px monospace; border-radius: 12px; }
+checkbutton { padding: 13px; color: #f2f4fa; background: #2c2d32; border: 1px solid #41434b; border-radius: 10px; }
+checkbutton check { margin-right: 9px; }
+checkbutton:disabled { color: #9298a7; }
+checkbutton:hover { background: #323640; }
+#shell-choice { background: #2c2d32; color: #f3f6ff; border: 1px solid #515662; border-radius: 10px; padding: 12px; }
+#shell-choice label { color: #f3f6ff; text-shadow: none; }
+#shell-choice:hover { background: #353c49; border-color: #83baff; }
+#shell-choice:checked { background: #234369; border-color: #68acff; }
+#shell-choice:checked label { color: #ffffff; font-weight: bold; }
+#shell-choice radio { margin-right: 8px; }
+#shell-choice:focus { outline: 2px solid #b7dcff; outline-offset: -4px; }
+decoration { border: 1px solid #474951; box-shadow: none; background: #212226; }
+headerbar button.titlebutton { min-width: 14px; min-height: 14px; padding: 0; margin: 12px 3px; border-radius: 50%; }
+headerbar button.titlebutton image { opacity: 0; }
+headerbar button.titlebutton:hover image { opacity: 1; color: #20222a; }
+headerbar button.titlebutton.minimize { background: #f5b632; }
+headerbar button.titlebutton.maximize { background: #60c958; }
+headerbar button.titlebutton.close { background: #ef605c; }
+#about-title { font-size: 24px; font-weight: 800; letter-spacing: -0.6px; margin: 6px 0 3px; }
+#version { font-size: 14px; font-weight: bold; color: #80baff; background: #303b4f; padding: 5px 17px; border-radius: 18px; margin: 10px 0 14px; }
+#info-row { border-radius: 10px; background: #2c2d32; border: 1px solid #3c3e45; padding: 10px 14px; margin-top: 7px; }
+#info-row:hover, #info-row:checked { background: #343d4c; border-color: #4b658a; }
+#arrow { color: #aaceff; font-size: 17px; }
+#details { padding: 12px; color: #c9d5e8; font-size: 13px; }
+dialog, dialog.background, dialog > box, dialog scrolledwindow { background: #212226; color: #f5f7fc; }

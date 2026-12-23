@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# mizuki-autoupdate — Automated Background Updater for Mizuki
+# Fedora Linux 44 / GNOME / Wayland / x86_64
+# ==============================================================================
+# Checks the official Mizuki API / GitHub releases for updates, downloads the
+# latest AppImage package, applies upstream launcher fixes if needed, creates
+# safety backups, performs atomic replacement, and updates desktop integration.
+# Can run manually, via launcher wrapper, or via systemd user timer.
+# ==============================================================================
+
+set -euo pipefail
+
+# ------------------------------------------------------------------------------
+# Paths & Settings
+# ------------------------------------------------------------------------------
+readonly APP_NAME="Mizuki"
+readonly INSTALL_DIR="${HOME}/.local/opt/mizuki"
+readonly TARGET_APPIMAGE="${INSTALL_DIR}/Mizuki.AppImage"
+readonly BACKUP_APPIMAGE="${INSTALL_DIR}/Mizuki.AppImage.backup"
+readonly BACKUP_DIR="${INSTALL_DIR}/backups"
+readonly DESKTOP_DIR="${HOME}/.local/share/applications"
+readonly DESKTOP_FILE="${DESKTOP_DIR}/mizuki.desktop"
+readonly ICON_TARGET="${INSTALL_DIR}/mizuki.png"
+readonly HICOLOR_ICON_DIR="${HOME}/.local/share/icons/hicolor/1024x1024/apps"
+readonly HICOLOR_ICON="${HICOLOR_ICON_DIR}/mizuki.png"
+readonly DATA_DIR="${HOME}/.local/share/anisuge"
+readonly LOCK_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/mizuki-autoupdate.lock"
+readonly TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+
+# Working scratch directory
+TMP_WORK_DIR=""
+
+cleanup() {
+    if [[ -n "${TMP_WORK_DIR}" && -d "${TMP_WORK_DIR}" ]]; then
+        rm -rf "${TMP_WORK_DIR}" 2>/dev/null || true
+    fi
+    if [[ -d "${INSTALL_DIR}" ]]; then
+        find "${INSTALL_DIR}" -maxdepth 1 -name ".Mizuki.AppImage.staged.*" -delete 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------------------
+# Logging & Notifications
+# ------------------------------------------------------------------------------
+log_info() {
+    echo -e "  \033[1;36m[INFO]\033[0m $*"
+}
+
+log_success() {
+    echo -e "  \033[1;32m[SUCCESS]\033[0m $*"
+}
+
+log_warn() {
+    echo -e "  \033[1;33m[WARN]\033[0m $*" >&2
+}
+
+log_error() {
+    echo -e "  \033[1;31m[ERROR]\033[0m $*" >&2
+}
+
+notify_desktop() {
+    local title="$1"
+    local message="$2"
+    local urgency="${3:-normal}"
+    local icon="${ICON_TARGET}"
+    [[ -f "$icon" ]] || icon="application-x-executable"
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Mizuki Updater" -i "$icon" -u "$urgency" "$title" "$message" 2>/dev/null || true
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Version & AppImage Helpers
+# ------------------------------------------------------------------------------
+get_appimage_offset() {
+    local file="$1"
+    local offset=""
+    chmod +x "$file" 2>/dev/null || true
+    offset=$("$file" --appimage-offset 2>/dev/null || true)
+    if [[ -n "$offset" && "$offset" =~ ^[0-9]+$ && "$offset" -gt 0 ]]; then
+        echo "$offset"
+        return 0
+    fi
+    local candidate_offset
+    while read -r candidate_offset; do
+        if unsquashfs -o "$candidate_offset" -s "$file" >/dev/null 2>&1; then
+            echo "$candidate_offset"
+            return 0
+        fi
+    done < <(grep -b -a -o "hsqs" "$file" 2>/dev/null | cut -d: -f1)
+
+    return 1
+}
+
+get_installed_version() {
+    if [[ ! -f "${TARGET_APPIMAGE}" ]]; then
+        echo "0.0.0"
+        return
+    fi
+    local offset
+    offset=$(get_appimage_offset "${TARGET_APPIMAGE}" 2>/dev/null || true)
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1; then
+        local xml_ver
+        xml_ver=$(unsquashfs -o "$offset" -cat "${TARGET_APPIMAGE}" lib/app/.jpackage.xml 2>/dev/null | grep -oP '(?<=<app-version>)[^<]+' || true)
+        if [[ -n "$xml_ver" ]]; then
+            echo "$xml_ver"
+            return
+        fi
+    fi
+    echo "0.0.0"
+}
+
+is_version_newer() {
+    local remote="$1"
+    local current="$2"
+    python3 -c '
+import sys
+r = sys.argv[1].lstrip("v")
+c = sys.argv[2].lstrip("v")
+r_parts = [int(x) for x in r.split(".") if x.isdigit()]
+c_parts = [int(x) for x in c.split(".") if x.isdigit()]
+common_len = min(len(r_parts), len(c_parts))
+if r_parts[:common_len] > c_parts[:common_len]:
+    sys.exit(0)
+if r_parts[:common_len] < c_parts[:common_len]:
+    sys.exit(1)
+if len(r_parts) > len(c_parts) and any(x > 0 for x in r_parts[common_len:]):
+    sys.exit(0)
+sys.exit(1)
+' "$remote" "$current" 2>/dev/null
+}
+
+# ------------------------------------------------------------------------------
+# Query Remote Updates
+# ------------------------------------------------------------------------------
+check_remote_update() {
+    local current_ver="$1"
+    REMOTE_VERSION=""
+    DOWNLOAD_URL=""
+    UPDATE_AVAILABLE="false"
+
+    # 1. Query the official Mizuki API
+    local api_url="https://mizuki.to/api/app/updates?app=anisurge&platform=linux&variant=desktop&channel=stable&currentVersion=${current_ver}"
+    local api_json=""
+    api_json=$(curl -sL --max-time 10 "$api_url" || true)
+
+    if [[ -n "$api_json" ]] && echo "$api_json" | jq -e '.success' >/dev/null 2>&1; then
+        local ver dl
+        ver=$(echo "$api_json" | jq -r '.version // .latestVersion // ""' 2>/dev/null || echo "")
+        dl=$(echo "$api_json" | jq -r '.downloadUrl // .files["x64-appimage"].url // ""' 2>/dev/null || echo "")
+
+        if [[ -n "$ver" && -n "$dl" ]]; then
+            REMOTE_VERSION="$ver"
+            DOWNLOAD_URL="$dl"
+            if is_version_newer "$REMOTE_VERSION" "$current_ver"; then
+                UPDATE_AVAILABLE="true"
+                return 0
+            fi
+        fi
+    fi
+
+    # 2. Fallback: Query GitHub API
+    local gh_json=""
+    gh_json=$(curl -sL --max-time 10 "https://api.github.com/repos/Anisurge/App/releases/latest" || true)
+    if [[ -n "$gh_json" ]] && echo "$gh_json" | jq -e '.tag_name' >/dev/null 2>&1; then
+        local tag dl
+        tag=$(echo "$gh_json" | jq -r '.tag_name // ""' | sed 's/^v//')
+        dl=$(echo "$gh_json" | jq -r '.assets[] | select(.name | test("linux.*(amd64|x86_64).*\\.AppImage$")) | .browser_download_url' | head -n 1)
+
+        if [[ -n "$tag" && -n "$dl" ]]; then
+            REMOTE_VERSION="$tag"
+            DOWNLOAD_URL="$dl"
+            if is_version_newer "$REMOTE_VERSION" "$current_ver"; then
+                UPDATE_AVAILABLE="true"
+                return 0
+            fi
+        fi
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Download & Install Update
+# ------------------------------------------------------------------------------
+apply_update() {
+    local url="$1"
+    local new_ver="$2"
+    local current_ver="$3"
+
+    log_info "Preparing update to v${new_ver}..."
+    notify_desktop "Mizuki Auto-Update" "Downloading Mizuki v${new_ver} in background..." "normal"
+
+    TMP_WORK_DIR=$(mktemp -d "/tmp/mizuki-autoupdate.XXXXXX")
+    local download_file="${TMP_WORK_DIR}/Mizuki-linux-amd64.AppImage"
+    local staged_file="${INSTALL_DIR}/.Mizuki.AppImage.staged.$$"
+
+    mkdir -p "${INSTALL_DIR}" "${BACKUP_DIR}"
+
+    # Download with curl
+    log_info "Downloading from: ${url}"
+    if ! curl -fL --progress-bar --retry 3 --max-time 300 "$url" -o "$download_file"; then
+        log_error "Download failed."
+        notify_desktop "Mizuki Update Failed" "Failed to download update package." "critical"
+        return 1
+    fi
+
+    chmod +x "$download_file"
+
+    # Validate downloaded file
+    local elf_magic
+    elf_magic=$(od -N 4 -t x1 "$download_file" 2>/dev/null | head -n 1 | awk '{print $2$3$4$5}')
+    if [[ "$elf_magic" != "7f454c46" ]]; then
+        log_error "Downloaded package is not a valid ELF binary."
+        return 1
+    fi
+
+    local offset
+    offset=$(get_appimage_offset "$download_file" 2>/dev/null || true)
+    if [[ -z "$offset" ]]; then
+        log_error "Could not detect SquashFS offset in downloaded AppImage."
+        return 1
+    fi
+
+    # Check and apply upstream launcher oversight fix if needed
+    local apprun_content
+    apprun_content=$(unsquashfs -o "$offset" -cat "$download_file" AppRun 2>/dev/null || true)
+    local needs_patch=false
+    if echo "$apprun_content" | grep -q "for bin in " && ! echo "$apprun_content" | grep -q "bin in .*Mizuki"; then
+        if unsquashfs -o "$offset" -l "$download_file" 2>/dev/null | grep "bin/Mizuki" >/dev/null; then
+            needs_patch=true
+        fi
+    fi
+
+    if [[ "$needs_patch" == "true" ]]; then
+        log_info "Applying automated AppRun launcher compatibility patch..."
+        local runtime_file="${TMP_WORK_DIR}/runtime"
+        local squash_dir="${TMP_WORK_DIR}/squashfs-root"
+        local new_squash="${TMP_WORK_DIR}/new.squashfs"
+
+        head -c "$offset" "$download_file" > "$runtime_file"
+        unsquashfs -o "$offset" -d "$squash_dir" "$download_file" >/dev/null 2>&1
+        sed -i 's/for bin in /for bin in Mizuki /' "${squash_dir}/AppRun"
+        mksquashfs "$squash_dir" "$new_squash" -comp zstd -b 131072 -noappend -quiet >/dev/null 2>&1
+
+        cat "$runtime_file" "$new_squash" > "$staged_file"
+    else
+        cp -pf "$download_file" "$staged_file"
+    fi
+
+    chmod 755 "$staged_file"
+
+    # Safety backup of currently running version
+    if [[ -f "${TARGET_APPIMAGE}" ]]; then
+        log_info "Creating backup of current version (v${current_ver})..."
+        cp -pf "${TARGET_APPIMAGE}" "${BACKUP_APPIMAGE}"
+        cp -pf "${TARGET_APPIMAGE}" "${BACKUP_DIR}/Mizuki-${current_ver}-${TIMESTAMP}.AppImage"
+    fi
+
+    # Atomic move
+    log_info "Replacing ${TARGET_APPIMAGE} atomically..."
+    mv -f "$staged_file" "${TARGET_APPIMAGE}"
+    chmod 755 "${TARGET_APPIMAGE}"
+
+    # Extract icon & refresh desktop entry
+    local target_offset
+    target_offset=$(get_appimage_offset "${TARGET_APPIMAGE}" 2>/dev/null || true)
+    if [[ -n "$target_offset" ]]; then
+        unsquashfs -o "$target_offset" -cat "${TARGET_APPIMAGE}" Mizuki.png > "${ICON_TARGET}" 2>/dev/null || true
+        mkdir -p "${HICOLOR_ICON_DIR}"
+        cp -pf "${ICON_TARGET}" "${HICOLOR_ICON}" 2>/dev/null || true
+    fi
+
+    # Update desktop launcher to use the smart launcher wrapper
+    update_desktop_launcher
+
+    # Verify installation
+    local test_out
+    test_out=$(timeout 2 "${TARGET_APPIMAGE}" 2>&1 || true)
+    if echo "$test_out" | grep -q "no launcher found"; then
+        log_error "Verification failed! Rolling back to previous working version..."
+        if [[ -f "${BACKUP_APPIMAGE}" ]]; then
+            cp -pf "${BACKUP_APPIMAGE}" "${TARGET_APPIMAGE}"
+        fi
+        notify_desktop "Mizuki Update Error" "Installation check failed; restored previous backup." "critical"
+        return 1
+    fi
+
+    log_success "Mizuki successfully updated to v${new_ver}!"
+    notify_desktop "Mizuki Updated" "Mizuki has been updated to v${new_ver}." "normal"
+    return 0
+}
+
+update_desktop_launcher() {
+    mkdir -p "${DESKTOP_DIR}"
+    local launcher_script="${INSTALL_DIR}/mizuki-launcher.sh"
+
+    # Create smart launcher wrapper
+    cat <<'EOF' > "${launcher_script}"
+#!/usr/bin/env bash
+# Mizuki launcher wrapper with asynchronous background update check
+set -euo pipefail
+
+APPIMAGE="${HOME}/.local/opt/mizuki/Mizuki.AppImage"
+UPDATER="${ASTRO_ROOT:-$HOME/.local/share/astro-shell}/bin/mizuki-autoupdate"
+
+# Trigger background update check if connected to internet (detached, non-blocking)
+if [[ -x "${UPDATER}" ]]; then
+    ("${UPDATER}" --silent >/dev/null 2>&1 &)
+fi
+
+# Launch Mizuki AppImage directly
+exec "${APPIMAGE}" "$@"
+EOF
+    chmod 755 "${launcher_script}"
+
+    # Write desktop entry
+    cat <<EOF > "${DESKTOP_FILE}"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Mizuki
+GenericName=Anime Streaming Client
+Comment=Mizuki — Multi-Platform Edition
+Exec=${launcher_script} %U
+Icon=${ICON_TARGET}
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=com-r3ap3redit-anisurgex-MainKt
+Keywords=anime;streaming;video;mizuki;anisurge;
+MimeType=x-scheme-handler/mizuki;
+EOF
+    chmod 644 "${DESKTOP_FILE}"
+
+    # Update CLI command symlink in ~/.local/bin
+    ln -sf "${launcher_script}" "${HOME}/.local/bin/mizuki"
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+    fi
+
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -F "${DESKTOP_FILE}" 2>/dev/null || true
+        restorecon -RF "${INSTALL_DIR}" 2>/dev/null || true
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Main
+# ------------------------------------------------------------------------------
+main() {
+    local silent=false
+    local force=false
+
+    for arg in "$@"; do
+        case "$arg" in
+            --silent|-s) silent=true ;;
+            --force|-f)  force=true ;;
+            --help|--h|-h|help)
+                echo "Usage: mizuki-autoupdate [--silent] [--force] [-h|--h|--help]"
+                echo "Automatically checks for and installs the latest Mizuki AppImage release."
+                exit 0
+                ;;
+        esac
+    done
+
+    # Prevent concurrent updates with flock
+    exec 200>"${LOCK_FILE}"
+    if ! flock -n 200; then
+        [[ "$silent" == "true" ]] || log_info "Another update process is currently running. Exiting."
+        exit 0
+    fi
+
+    local current_ver
+    current_ver=$(get_installed_version)
+
+    [[ "$silent" == "true" ]] || echo -e "\033[1;34m==>\033[0m \033[1mChecking for Mizuki updates (Current: v${current_ver})...\033[0m"
+
+    check_remote_update "$current_ver"
+
+    if [[ "$UPDATE_AVAILABLE" != "true" && "$force" != "true" ]]; then
+        [[ "$silent" == "true" ]] || log_success "Mizuki is already up to date (v${current_ver})."
+        exit 0
+    fi
+
+    [[ "$silent" == "true" ]] || log_info "Found newer version: v${REMOTE_VERSION}"
+
+    apply_update "$DOWNLOAD_URL" "$REMOTE_VERSION" "$current_ver"
+}
+
+main "$@"

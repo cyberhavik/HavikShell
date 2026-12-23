@@ -1,0 +1,22 @@
+{
+  "app": {
+    "font-name": "JetBrains Mono 11",
+    "use-system-font": false,
+    "interface-style": "dark",
+    "audible-bell": false,
+    "visual-bell": false,
+    "default-columns": 105,
+    "default-rows": 32,
+    "restore-session": false,
+    "disable-padding": false,
+    "ignore-osc-title": false
+  },
+  "profile": {
+    "palette": "campbell",
+    "bold-is-bright": true,
+    "preserve-directory": "always",
+    "opacity": 1.0,
+    "cell-width-scale": 1.0,
+    "cell-height-scale": 1.0
+  }
+}

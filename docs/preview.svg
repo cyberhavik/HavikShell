@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="345" viewBox="0 0 980 345">
+<rect width="980" height="345" rx="16" fill="#1e1e2e"/>
+<g font-family="DejaVu Sans Mono,monospace" font-size="17" fill="#cdd6f4">
+<path d="M28 80H952M430 80V290" stroke="#45475a"/>
+<text x="34" y="51" font-size="21" fill="#94e2d5" font-weight="bold">Find Theme ❯</text>
+<text x="227" y="50" fill="#a6adc8">1 / 244</text>
+<text x="538" y="50" fill="#bac2de">↑↓ Browse    Enter Apply    Esc Cancel</text>
+<rect x="20" y="97" width="393" height="38" rx="6" fill="#313244"/>
+<text x="33" y="122" fill="#f5c2e7">▶</text>
+<text x="59" y="122" fill="#f5e0dc" font-weight="bold">Catppuccin Mocha</text>
+<text x="293" y="122" fill="#a6e3a1">✓ current</text>
+<text x="59" y="161">3024<tspan x="59" dy="35">Aci</tspan><tspan x="59" dy="35">Aco</tspan><tspan x="59" dy="35">Adventure Time</tspan><tspan x="59" dy="35">Afterglow</tspan></text>
+<text x="460" y="122" fill="#94e2d5" font-weight="bold">Catppuccin Mocha</text>
+<text x="460" y="155">demo <tspan fill="#89b4fa">~/projects</tspan><tspan fill="#f5c2e7"> main</tspan></text>
+<text x="460" y="181" fill="#a6e3a1">❯ <tspan fill="#94e2d5">git</tspan><tspan fill="#cdd6f4"> status </tspan><tspan fill="#f9e2af">--short</tspan></text>
+<text x="480" y="207" fill="#f38ba8">M <tspan fill="#cdd6f4">README.md</tspan></text>
+<text x="480" y="233" fill="#a6e3a1">A <tspan fill="#89b4fa">src/theme.py</tspan></text>
+<path d="M460 261h57" stroke="#45475a" stroke-width="16"/>
+<g stroke-width="16"><path d="M517 261h57" stroke="#f38ba8"/><path d="M574 261h57" stroke="#a6e3a1"/><path d="M631 261h57" stroke="#f9e2af"/><path d="M688 261h57" stroke="#89b4fa"/><path d="M745 261h57" stroke="#f5c2e7"/><path d="M802 261h57" stroke="#94e2d5"/><path d="M859 261h57" stroke="#bac2de"/></g>
+<text x="460" y="309" fill="#bac2de">Text contrast 11.3:1   Blue 7.8:1</text>
+</g></svg>

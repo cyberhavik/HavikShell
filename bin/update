@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+. "$(dirname "$0")/../platform.sh"
+detect_platform
+case $manager in
+    dnf|yum)
+        if [[ $distro_id == fedora && $admin == sudo ]]; then
+            exec "$(dirname "$0")/astro-fedora-update" "$@"
+        fi
+        check=("$manager" check-update); upgrade=("$manager" upgrade) ;;
+    apt-get) check=(apt list --upgradable); upgrade=(apt-get upgrade) ;;
+    pacman) check=(pacman -Qu); upgrade=(pacman -Syu) ;;
+    zypper)
+        check=(zypper list-updates); upgrade=(zypper update)
+        if [[ $distro_id == opensuse-tumbleweed ]]; then upgrade=(zypper dup); fi ;;
+    apk) check=(apk version -l '<'); upgrade=(apk upgrade) ;;
+    xbps-install) check=(xbps-install -un); upgrade=(xbps-install -Su) ;;
+    eopkg) check=(eopkg list-upgrades); upgrade=(eopkg upgrade) ;;
+    *) echo "Use your distribution's own updater for $distro."; exit 1 ;;
+esac
+case "${1:-}" in
+    --check) "${check[@]}" ;;
+    '') [[ -n $admin ]] || { echo 'Run your system updater with administrator access.'; exit 1; }
+        case $manager in apt-get|apk) "$admin" "$manager" update ;; esac
+        "$admin" "${upgrade[@]}" ;;
+    *) echo 'Usage: update [--check]'; [[ $1 == -h || $1 == --help ]] ;;
+esac

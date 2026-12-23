@@ -1,0 +1,23 @@
+# Local credentials, account settings, and shell state
+.env
+.env.*
+.netrc
+.ssh/
+.aws/
+.gnupg/
+.config/
+.local/
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*_history
+.zcompdump*
+*.log
+*.bak
+*.backup*
+*.swp
+__pycache__/
+*.pyc

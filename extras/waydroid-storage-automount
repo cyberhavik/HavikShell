@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Waydroid Storage Automount Daemon
+Permanently ensures Android 16 primary emulated storage (emulated;0 -> /storage/emulated/0)
+is mounted upon container boot and user unlock.
+"""
+
+import os
+import time
+import subprocess
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+
+TRANSACTION_MOUNT = 48  # android.os.storage.IStorageManager.mount(String volId)
+
+def is_container_running():
+    try:
+        res = subprocess.run(
+            ["waydroid", "status"],
+            capture_output=True,
+            text=True,
+            timeout=3
+        )
+        return "Container:\tRUNNING" in res.stdout
+    except Exception:
+        return False
+
+def get_android_prop(key):
+    try:
+        res = subprocess.run(
+            ["waydroid", "prop", "get", key],
+            capture_output=True,
+            text=True,
+            timeout=3
+        )
+        return res.stdout.strip()
+    except Exception:
+        return ""
+
+def is_storage_mounted():
+    """
+    Checks whether /storage/emulated is mounted inside the container's mount namespace.
+    Inspects the mounts of the persistent waydroid container task daemon.
+    """
+    try:
+        p = subprocess.run(
+            ["pgrep", "-f", "vendor.waydroid.task"],
+            capture_output=True,
+            text=True,
+            timeout=2
+        )
+        pids = p.stdout.strip().split()
+        for pid in pids:
+            try:
+                mounts_path = f"/proc/{pid}/mounts"
+                if os.path.exists(mounts_path):
+                    with open(mounts_path, "r", encoding="utf-8", errors="ignore") as f:
+                        if "/storage/emulated fuse" in f.read():
+                            return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+def mount_emulated_storage(user_id=0):
+    vol_id = f"emulated;{user_id}"
+    try:
+        import gbinder
+        sm = gbinder.ServiceManager("/dev/binder", "aidl6", "aidl3")
+        remote, status = sm.get_service_sync("mount")
+        if status != 0 or not remote:
+            logging.debug("StorageManager (mount) service not available yet (status=%s)", status)
+            return False
+
+        client = gbinder.Client(remote, "android.os.storage.IStorageManager")
+        req = client.new_request()
+        req.append_string16(vol_id)
+
+        reply, tx_status = client.transact_sync_reply(TRANSACTION_MOUNT, req)
+        if tx_status == 0 and reply:
+            reader = reply.init_reader()
+            exc = reader.read_int32()
+            if exc[0] and exc[1] == 0:
+                logging.info("Successfully mounted '%s' via Binder IPC", vol_id)
+                return True
+            else:
+                logging.warning("Mount transaction returned exception: %s", exc)
+                return False
+        else:
+            logging.warning("Mount transaction failed (tx_status=%s)", tx_status)
+            return False
+    except Exception as e:
+        logging.error("Error invoking Binder mount transaction: %s", e)
+        return False
+
+def main():
+    logging.info("Starting Waydroid Storage Automount Daemon...")
+    was_running = False
+
+    while True:
+        try:
+            running = is_container_running()
+            if not running:
+                if was_running:
+                    logging.info("Waydroid container stopped. Waiting for next startup...")
+                    was_running = False
+                time.sleep(3)
+                continue
+
+            was_running = True
+
+            # If container is running, check if Android boot or CE unlock completed
+            ce_avail = get_android_prop("sys.user.0.ce_available")
+            boot_comp = get_android_prop("sys.boot_completed")
+
+            if ce_avail == "true" or boot_comp == "1":
+                if not is_storage_mounted():
+                    logging.info("Primary emulated storage (emulated;0) is unmounted. Triggering mount...")
+                    mount_emulated_storage(0)
+            else:
+                logging.debug("Waiting for Android boot/CE unlock (ce_avail=%s, boot_comp=%s)", ce_avail, boot_comp)
+
+        except Exception as e:
+            logging.error("Unexpected error in main loop: %s", e)
+
+        time.sleep(4)
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--h", "--help", "help"):
+        print("Usage: waydroid-storage-automount")
+        print("Background daemon that automatically mounts Android primary emulated storage upon Waydroid container startup.")
+        sys.exit(0)
+    main()

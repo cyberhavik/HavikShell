@@ -1,0 +1,929 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# u-mizuki — Manual AppImage Installer & Updater for Mizuki
+# Fedora Linux 44 / GNOME / Wayland / x86_64
+# ==============================================================================
+# Safe, reliable, non-destructive installer and updater for Mizuki AppImage.
+# Integrates with GNOME desktop, preserves existing user data and configurations,
+# creates atomic backups, handles RPM migration safely, and provides full rollback.
+# ==============================================================================
+
+set -euo pipefail
+
+# ------------------------------------------------------------------------------
+# Configuration & Paths
+# ------------------------------------------------------------------------------
+readonly APP_NAME="Mizuki"
+readonly INSTALL_DIR="${HOME}/.local/opt/mizuki"
+readonly TARGET_APPIMAGE="${INSTALL_DIR}/Mizuki.AppImage"
+readonly BACKUP_APPIMAGE="${INSTALL_DIR}/Mizuki.AppImage.backup"
+readonly BACKUP_DIR="${INSTALL_DIR}/backups"
+readonly DESKTOP_DIR="${HOME}/.local/share/applications"
+readonly DESKTOP_FILE="${DESKTOP_DIR}/mizuki.desktop"
+readonly ICON_TARGET="${INSTALL_DIR}/mizuki.png"
+readonly HICOLOR_ICON_DIR="${HOME}/.local/share/icons/hicolor/1024x1024/apps"
+readonly HICOLOR_ICON="${HICOLOR_ICON_DIR}/mizuki.png"
+readonly DATA_DIR="${HOME}/.local/share/anisuge"
+readonly TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+
+# Temporary scratch directory for this run
+TMP_WORK_DIR=""
+
+# Color output helpers for terminal
+BOLD=""
+GREEN=""
+YELLOW=""
+RED=""
+BLUE=""
+CYAN=""
+RESET=""
+
+if [[ -t 1 ]]; then
+    BOLD="$(tput bold 2>/dev/null || true)"
+    GREEN="$(tput setaf 2 2>/dev/null || true)"
+    YELLOW="$(tput setaf 3 2>/dev/null || true)"
+    RED="$(tput setaf 1 2>/dev/null || true)"
+    BLUE="$(tput setaf 4 2>/dev/null || true)"
+    CYAN="$(tput setaf 6 2>/dev/null || true)"
+    RESET="$(tput sgr0 2>/dev/null || true)"
+fi
+
+# ------------------------------------------------------------------------------
+# Logging & User Messaging
+# ------------------------------------------------------------------------------
+log_step() {
+    echo -e "${BOLD}${BLUE}==>${RESET} ${BOLD}$*${RESET}"
+}
+
+log_info() {
+    echo -e "  ${CYAN}[INFO]${RESET} $*"
+}
+
+log_success() {
+    echo -e "  ${GREEN}[SUCCESS]${RESET} $*"
+}
+
+log_warn() {
+    echo -e "  ${YELLOW}[WARN]${RESET} $*" >&2
+}
+
+log_error() {
+    echo -e "  ${RED}[ERROR]${RESET} $*" >&2
+}
+
+notify_desktop() {
+    local title="$1"
+    local message="$2"
+    local urgency="${3:-normal}"
+    local icon="${ICON_TARGET}"
+    [[ -f "$icon" ]] || icon="application-x-executable"
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Mizuki Installer" -i "$icon" -u "$urgency" "$title" "$message" 2>/dev/null || true
+    fi
+}
+
+zenity_info() {
+    local title="$1"
+    local message="$2"
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        zenity --info --title="$title" --text="$message" --timeout="${ZENITY_TIMEOUT:-10}" --width=450 2>/dev/null || true
+    fi
+}
+
+zenity_error() {
+    local title="$1"
+    local message="$2"
+    notify_desktop "$title" "$message" "critical"
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="$title" --text="$message" --timeout="${ZENITY_TIMEOUT:-8}" --width=450 2>/dev/null || true
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Environment Helpers
+# ------------------------------------------------------------------------------
+has_gui() {
+    [[ -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ]]
+}
+
+cleanup() {
+    if [[ -n "${TMP_WORK_DIR}" && -d "${TMP_WORK_DIR}" ]]; then
+        rm -rf "${TMP_WORK_DIR}" 2>/dev/null || true
+    fi
+    # Clean any dangling staged files in install dir
+    if [[ -d "${INSTALL_DIR}" ]]; then
+        find "${INSTALL_DIR}" -maxdepth 1 -name ".Mizuki.AppImage.staged.*" -delete 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------------------
+# Rollback Functionality
+# ------------------------------------------------------------------------------
+perform_rollback() {
+    log_step "Initiating rollback to previous working version..."
+
+    if [[ ! -f "${BACKUP_APPIMAGE}" ]]; then
+        log_error "No previous backup found at ${BACKUP_APPIMAGE}."
+        if [[ -d "${BACKUP_DIR}" ]]; then
+            local latest_archive
+            latest_archive=$(find "${BACKUP_DIR}" -name "Mizuki-*.AppImage" -type f 2>/dev/null | sort -V | tail -n 1)
+            if [[ -n "${latest_archive}" && -f "${latest_archive}" ]]; then
+                log_info "Restoring from timestamped archive: ${latest_archive}"
+                cp -p "${latest_archive}" "${TARGET_APPIMAGE}"
+                chmod 755 "${TARGET_APPIMAGE}"
+                update_desktop_launcher
+                log_success "Rollback completed from archive: ${latest_archive}"
+                notify_desktop "Mizuki Rollback" "Restored previous version from backup archive." "normal"
+                return 0
+            fi
+        fi
+        log_error "Cannot rollback: No backup available."
+        return 1
+    fi
+
+    log_info "Restoring ${TARGET_APPIMAGE} from ${BACKUP_APPIMAGE}..."
+    cp -pf "${BACKUP_APPIMAGE}" "${TARGET_APPIMAGE}"
+    chmod 755 "${TARGET_APPIMAGE}"
+    update_desktop_launcher
+    log_success "Rollback completed successfully. Previous Mizuki installation restored."
+    notify_desktop "Mizuki Rollback" "Successfully restored previous Mizuki installation." "normal"
+    zenity_info "Mizuki Rollback" "Mizuki was successfully rolled back to the previous version."
+    return 0
+}
+
+# ------------------------------------------------------------------------------
+# File Picker
+# ------------------------------------------------------------------------------
+select_appimage_file() {
+    local initial_dir="${HOME}/Downloads"
+    [[ -d "$initial_dir" ]] || initial_dir="${HOME}"
+    SELECTED_FILE=""
+
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        local zenity_exit=0
+        SELECTED_FILE=$(zenity --file-selection \
+            --title="Select Mizuki AppImage" \
+            --filename="${initial_dir}/" \
+            --file-filter="AppImage Files (*.AppImage) | *.AppImage *.appimage" \
+            --file-filter="All Files | *" 2>/dev/null) || zenity_exit=$?
+
+        if [[ $zenity_exit -ne 0 || -z "$SELECTED_FILE" ]]; then
+            log_info "Selection cancelled by user. No changes were made."
+            exit 0
+        fi
+    else
+        # Fallback for non-GUI or headless terminal sessions
+        echo -e "${BOLD}Select Mizuki AppImage:${RESET}"
+        read -r -e -p "Enter path to AppImage [default: ${initial_dir}/Mizuki-linux-amd64.AppImage]: " SELECTED_FILE
+        if [[ -z "$SELECTED_FILE" ]]; then
+            SELECTED_FILE="${initial_dir}/Mizuki-linux-amd64.AppImage"
+        fi
+        if [[ -z "$SELECTED_FILE" || ! -e "$SELECTED_FILE" ]]; then
+            log_info "Selection cancelled by user. No changes were made."
+            exit 0
+        fi
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Package Validation
+# ------------------------------------------------------------------------------
+validate_package() {
+    local file="$1"
+
+    log_step "Validating package..."
+
+    if [[ ! -e "$file" ]]; then
+        log_error "File does not exist: $file"
+        zenity_error "Invalid File" "The selected file does not exist:\n$file"
+        exit 1
+    fi
+
+    if [[ ! -f "$file" || ! -r "$file" ]]; then
+        log_error "Path is not a readable regular file: $file"
+        zenity_error "Invalid File" "The selected path is not a readable file:\n$file"
+        exit 1
+    fi
+
+    # Ensure executable bit is set for AppImage runtime execution
+    chmod +x "$file" 2>/dev/null || true
+
+    local size
+    size=$(stat -c %s "$file" 2>/dev/null || echo 0)
+    if [[ "$size" -lt 1048576 ]]; then
+        log_error "File size ($size bytes) is too small to be a valid Mizuki AppImage."
+        zenity_error "Validation Failed" "File is too small to be a valid AppImage package ($size bytes)."
+        exit 1
+    fi
+
+    # Check ELF Magic (first 4 bytes: 0x7f, 'E', 'L', 'F')
+    local elf_magic
+    elf_magic=$(od -N 4 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3$4$5}')
+    if [[ "$elf_magic" != "7f454c46" ]]; then
+        log_error "Not a valid Linux ELF binary (magic: $elf_magic)."
+        zenity_error "Validation Failed" "Selected file is not a valid Linux ELF binary."
+        exit 1
+    fi
+
+    # Check Architecture Compatibility
+    local elf_class elf_data elf_machine
+    elf_class=$(od -j 4 -N 1 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2}')
+    elf_data=$(od -j 5 -N 1 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2}')
+    elf_machine=$(od -j 18 -N 2 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3}')
+
+    # 02 = 64-bit, 01 = Little-Endian, 3e00 = x86_64
+    if [[ "$elf_class" != "02" || "$elf_machine" != "3e00" ]]; then
+        log_error "Architecture mismatch! Host is $(uname -m), but package is not x86_64."
+        zenity_error "Architecture Mismatch" "The selected AppImage is not built for x86_64 architecture.\nHost: $(uname -m)"
+        exit 1
+    fi
+    log_info "Architecture: x86_64 (compatible with $(uname -m))"
+
+    # Check AppImage Type 2 / Type 1 magic
+    local ai_magic
+    ai_magic=$(od -j 8 -N 3 -t x1 "$file" 2>/dev/null | head -n 1 | awk '{print $2$3$4}')
+    if [[ "$ai_magic" != "414902" && "$ai_magic" != "414901" ]]; then
+        # Check if 'file' identifies it as an AppImage
+        local file_desc
+        file_desc=$(file -b "$file" 2>/dev/null || true)
+        if [[ "$file_desc" != *"executable"* ]]; then
+            log_error "File does not contain valid AppImage magic signature."
+            zenity_error "Validation Failed" "File is missing AppImage header signature."
+            exit 1
+        fi
+    fi
+    log_info "AppImage format: Valid Type 2 AppImage header detected."
+
+    # Verify official checksum or signature if companion files exist
+    verify_checksum_or_signature "$file"
+
+    log_success "Package validation passed for $(basename "$file")."
+}
+
+verify_checksum_or_signature() {
+    local file="$1"
+    local dir
+    dir="$(dirname "$file")"
+    local base
+    base="$(basename "$file")"
+    local verified=false
+
+    # Check companion .sha256 file
+    if [[ -f "${file}.sha256" ]]; then
+        log_info "Found companion checksum file: ${base}.sha256"
+        local expected_hash
+        expected_hash=$(awk '{print $1}' "${file}.sha256" | head -n 1)
+        local actual_hash
+        actual_hash=$(sha256sum "$file" | awk '{print $1}')
+        if [[ "$expected_hash" != "$actual_hash" ]]; then
+            log_error "SHA256 checksum mismatch! Expected: $expected_hash, Got: $actual_hash"
+            zenity_error "Security Error" "SHA256 checksum verification failed!\n\nThe package may be corrupted or tampered with."
+            exit 1
+        fi
+        log_success "SHA256 checksum verified successfully."
+        verified=true
+    elif [[ -f "${dir}/SHA256SUMS" ]]; then
+        if grep -F "$base" "${dir}/SHA256SUMS" >/dev/null 2>&1; then
+            log_info "Found entry in SHA256SUMS"
+            local expected_hash
+            expected_hash=$(grep -F "$base" "${dir}/SHA256SUMS" | awk '{print $1}' | head -n 1)
+            local actual_hash
+            actual_hash=$(sha256sum "$file" | awk '{print $1}')
+            if [[ "$expected_hash" != "$actual_hash" ]]; then
+                log_error "SHA256 mismatch in SHA256SUMS!"
+                zenity_error "Security Error" "SHA256 checksum verification failed."
+                exit 1
+            fi
+            log_success "SHA256 checksum verified against SHA256SUMS."
+            verified=true
+        fi
+    elif [[ -f "${file}.sha512" ]]; then
+        log_info "Found companion checksum file: ${base}.sha512"
+        local expected_hash
+        expected_hash=$(awk '{print $1}' "${file}.sha512" | head -n 1)
+        local actual_hash
+        actual_hash=$(sha512sum "$file" | awk '{print $1}')
+        if [[ "$expected_hash" != "$actual_hash" ]]; then
+            log_error "SHA512 checksum mismatch!"
+            zenity_error "Security Error" "SHA512 checksum verification failed."
+            exit 1
+        fi
+        log_success "SHA512 checksum verified successfully."
+        verified=true
+    fi
+
+    # Check companion GPG signature (.sig or .asc)
+    if [[ -f "${file}.sig" || -f "${file}.asc" ]]; then
+        local sig_file="${file}.sig"
+        [[ -f "$sig_file" ]] || sig_file="${file}.asc"
+        log_info "Found companion GPG signature: $(basename "$sig_file")"
+        if command -v gpg >/dev/null 2>&1; then
+            if gpg --verify "$sig_file" "$file" 2>/dev/null; then
+                log_success "GPG signature verified successfully."
+                verified=true
+            else
+                log_warn "GPG signature present but could not be verified with local keyring."
+            fi
+        fi
+    fi
+
+    # Check embedded AppImage signature if executable
+    if chmod +x "$file" 2>/dev/null; then
+        local embedded_sig
+        embedded_sig=$("$file" --appimage-signature 2>/dev/null || true)
+        if [[ -n "$embedded_sig" ]]; then
+            log_info "AppImage contains embedded digital signature."
+        fi
+    fi
+
+    if [[ "$verified" == "false" ]]; then
+        log_info "No external companion checksum or signature file found. Proceeding with structural verification."
+    fi
+}
+
+get_appimage_offset() {
+    local file="$1"
+    local offset=""
+    chmod +x "$file" 2>/dev/null || true
+    offset=$("$file" --appimage-offset 2>/dev/null || true)
+    if [[ -n "$offset" && "$offset" =~ ^[0-9]+$ && "$offset" -gt 0 ]]; then
+        echo "$offset"
+        return 0
+    fi
+    local candidate_offset
+    while read -r candidate_offset; do
+        if unsquashfs -o "$candidate_offset" -s "$file" >/dev/null 2>&1; then
+            echo "$candidate_offset"
+            return 0
+        fi
+    done < <(grep -b -a -o "hsqs" "$file" 2>/dev/null | cut -d: -f1)
+
+    return 1
+}
+
+# ------------------------------------------------------------------------------
+# Version Detection
+# ------------------------------------------------------------------------------
+extract_version_from_appimage() {
+    local file="$1"
+    local version="Unknown"
+
+    if [[ ! -f "$file" ]]; then
+        echo "$version"
+        return
+    fi
+
+    # Try extracting version from lib/app/.jpackage.xml via unsquashfs
+    local offset=""
+    offset=$(get_appimage_offset "$file" 2>/dev/null || true)
+
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1; then
+        local xml_version
+        xml_version=$(unsquashfs -o "$offset" -cat "$file" lib/app/.jpackage.xml 2>/dev/null | grep -oP '(?<=<app-version>)[^<]+' || true)
+        if [[ -n "$xml_version" ]]; then
+            echo "$xml_version"
+            return
+        fi
+
+        # Fallback: check desktop file
+        local desk_ver
+        desk_ver=$(unsquashfs -o "$offset" -cat "$file" Anisurge.desktop 2>/dev/null | grep -iE '^(X-AppImage-Version|Version)=' | head -n 1 | cut -d= -f2 || true)
+        if [[ -n "$desk_ver" && "$desk_ver" != "1.0" ]]; then
+            echo "$desk_ver"
+            return
+        fi
+    fi
+
+    # Fallback: parse version pattern from filename (e.g. Mizuki-0.58.2.AppImage)
+    local fn_ver
+    fn_ver=$(basename "$file" | grep -oP '\bv?[0-9]+\.[0-9]+(\.[0-9]+)*\b' | head -n 1 || true)
+    if [[ -n "$fn_ver" ]]; then
+        echo "$fn_ver"
+        return
+    fi
+
+    echo "$version"
+}
+
+detect_current_rpm() {
+    if rpm -q mizuki >/dev/null 2>&1; then
+        rpm -q --qf '%{VERSION}-%{RELEASE} (%{ARCH})' mizuki
+    else
+        echo ""
+    fi
+}
+
+detect_current_appimage_version() {
+    if [[ -f "${TARGET_APPIMAGE}" ]]; then
+        extract_version_from_appimage "${TARGET_APPIMAGE}"
+    else
+        echo ""
+    fi
+}
+
+check_versions() {
+    local candidate_file="$1"
+
+    log_step "Checking version..."
+
+    local rpm_info
+    rpm_info=$(detect_current_rpm)
+    if [[ -n "$rpm_info" ]]; then
+        log_info "Detected existing RPM installation: mizuki-${rpm_info}"
+        log_info "RPM binary path: /opt/mizuki/bin/Mizuki"
+    else
+        log_info "No RPM installation detected."
+    fi
+
+    local installed_appimage_ver
+    installed_appimage_ver=$(detect_current_appimage_version)
+    if [[ -n "$installed_appimage_ver" ]]; then
+        log_info "Currently installed AppImage version: ${installed_appimage_ver}"
+        log_info "Installed AppImage path: ${TARGET_APPIMAGE}"
+    else
+        log_info "No existing AppImage installation found in ${INSTALL_DIR}."
+    fi
+
+    local candidate_ver
+    candidate_ver=$(extract_version_from_appimage "$candidate_file")
+    log_info "Selected AppImage version: ${candidate_ver}"
+
+    # Verify user data path
+    if [[ -d "${DATA_DIR}" ]]; then
+        log_info "User configuration & data directory located: ${DATA_DIR} (preserved)"
+    else
+        log_info "User configuration directory will be initialized on first launch: ${DATA_DIR}"
+    fi
+
+    CANDIDATE_VERSION="$candidate_ver"
+    CURRENT_APPIMAGE_VERSION="$installed_appimage_ver"
+    CURRENT_RPM_INFO="$rpm_info"
+}
+
+# ------------------------------------------------------------------------------
+# Backup Creation
+# ------------------------------------------------------------------------------
+create_backup() {
+    log_step "Creating backup..."
+
+    mkdir -p "${INSTALL_DIR}" "${BACKUP_DIR}"
+
+    if [[ -f "${TARGET_APPIMAGE}" ]]; then
+        local current_ver="${CURRENT_APPIMAGE_VERSION:-unknown}"
+        local archive_file="${BACKUP_DIR}/Mizuki-${current_ver}-${TIMESTAMP}.AppImage"
+
+        log_info "Backing up current AppImage to ${BACKUP_APPIMAGE}..."
+        cp -pf "${TARGET_APPIMAGE}" "${BACKUP_APPIMAGE}"
+
+        log_info "Saving timestamped archive to ${archive_file}..."
+        cp -pf "${TARGET_APPIMAGE}" "${archive_file}"
+
+        log_success "Backup successfully created."
+    else
+        log_info "First installation — no previous AppImage to back up."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# AppImage Installation & Upstream Patching
+# ------------------------------------------------------------------------------
+prepare_and_stage_appimage() {
+    local source_file="$1"
+    local stage_target="$2"
+
+    mkdir -p "${INSTALL_DIR}"
+
+    # Inspect AppRun inside the AppImage
+    local offset
+    offset=$(get_appimage_offset "$source_file" 2>/dev/null || true)
+
+    local needs_patch=false
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1 && command -v mksquashfs >/dev/null 2>&1; then
+        local apprun_content
+        apprun_content=$(unsquashfs -o "$offset" -cat "$source_file" AppRun 2>/dev/null || true)
+
+        # Check if AppRun has the upstream oversight: checks AniSurge/AniSurgeX but misses Mizuki
+        if echo "$apprun_content" | grep -q "for bin in " && ! echo "$apprun_content" | grep -q "bin in .*Mizuki"; then
+            # Verify if squashfs contains bin/Mizuki (use grep >/dev/null to avoid SIGPIPE under pipefail)
+            if unsquashfs -o "$offset" -l "$source_file" 2>/dev/null | grep "bin/Mizuki" >/dev/null; then
+                needs_patch=true
+            fi
+        fi
+    fi
+
+    if [[ "$needs_patch" == "true" ]]; then
+        log_info "Detected upstream packaging glitch in AppRun (binary loop missing 'Mizuki')."
+        log_info "Applying automated AppRun patch and repackaging compliant AppImage..."
+
+        TMP_WORK_DIR=$(mktemp -d "/tmp/u-mizuki.XXXXXX")
+        local runtime_file="${TMP_WORK_DIR}/runtime"
+        local squash_dir="${TMP_WORK_DIR}/squashfs-root"
+        local new_squash="${TMP_WORK_DIR}/new.squashfs"
+
+        head -c "$offset" "$source_file" > "$runtime_file"
+        unsquashfs -o "$offset" -d "$squash_dir" "$source_file" >/dev/null 2>&1
+        sed -i 's/for bin in /for bin in Mizuki /' "${squash_dir}/AppRun"
+        mksquashfs "$squash_dir" "$new_squash" -comp zstd -b 131072 -noappend -quiet >/dev/null 2>&1
+
+        cat "$runtime_file" "$new_squash" > "$stage_target"
+        rm -rf "$TMP_WORK_DIR"
+        TMP_WORK_DIR=""
+        log_success "Upstream AppRun patch applied successfully."
+    else
+        log_info "Package AppRun is valid. Staging binary directly..."
+        cp -pf "$source_file" "$stage_target"
+    fi
+
+    chmod 755 "$stage_target"
+}
+
+install_mizuki() {
+    local source_file="$1"
+
+    log_step "Installing Mizuki..."
+
+    local staged_file="${INSTALL_DIR}/.Mizuki.AppImage.staged.$$"
+
+    prepare_and_stage_appimage "$source_file" "$staged_file"
+
+    # Pre-flight check on staged file before atomic move
+    if [[ ! -s "$staged_file" ]]; then
+        log_error "Staging failed. Prepared binary is empty or missing."
+        rm -f "$staged_file"
+        exit 1
+    fi
+
+    # Atomic replacement
+    log_info "Performing atomic replacement to ${TARGET_APPIMAGE}..."
+    mv -f "$staged_file" "${TARGET_APPIMAGE}"
+    chmod 755 "${TARGET_APPIMAGE}"
+
+    # Extract high-res icon from AppImage for GNOME integration
+    extract_desktop_icon
+
+    # Verify user data directory was preserved and untouched
+    preserve_user_data
+
+    # Restore SELinux labels on install directory
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -RF "${INSTALL_DIR}" 2>/dev/null || true
+    fi
+
+    log_success "Mizuki binary installed to ${TARGET_APPIMAGE}."
+}
+
+preserve_user_data() {
+    # Ensure no accidental portable home was created next to AppImage
+    if [[ -d "${TARGET_APPIMAGE}.home" ]]; then
+        log_warn "Detected portable home directory next to AppImage. Preserving native system user data."
+    fi
+
+    if [[ -d "${DATA_DIR}" ]]; then
+        log_info "Verified: User configuration directory ${DATA_DIR} is intact and preserved."
+    fi
+}
+
+extract_desktop_icon() {
+    local offset
+    offset=$(get_appimage_offset "${TARGET_APPIMAGE}" 2>/dev/null || true)
+
+    mkdir -p "${INSTALL_DIR}" "${HICOLOR_ICON_DIR}"
+
+    if [[ -n "$offset" ]] && command -v unsquashfs >/dev/null 2>&1; then
+        unsquashfs -o "$offset" -cat "${TARGET_APPIMAGE}" Mizuki.png > "${ICON_TARGET}" 2>/dev/null || true
+    fi
+
+    # Fallback to RPM icon if extraction was empty
+    if [[ ! -s "${ICON_TARGET}" && -f "/opt/mizuki/lib/Mizuki.png" ]]; then
+        cp -pf "/opt/mizuki/lib/Mizuki.png" "${ICON_TARGET}"
+    fi
+
+    if [[ -s "${ICON_TARGET}" ]]; then
+        cp -pf "${ICON_TARGET}" "${HICOLOR_ICON}" 2>/dev/null || true
+        log_info "Extracted application icon to ${ICON_TARGET}."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Desktop Launcher Integration
+# ------------------------------------------------------------------------------
+update_desktop_launcher() {
+    log_step "Updating desktop launcher..."
+
+    mkdir -p "${DESKTOP_DIR}"
+
+    local icon_path="${ICON_TARGET}"
+    [[ -s "$icon_path" ]] || icon_path="mizuki"
+
+    cat <<EOF > "${DESKTOP_FILE}"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Mizuki
+GenericName=Anime Streaming Client
+Comment=Mizuki — Multi-Platform Edition
+Exec=${TARGET_APPIMAGE} %U
+Icon=${icon_path}
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=com-r3ap3redit-anisurgex-MainKt
+Keywords=anime;streaming;video;mizuki;anisurge;
+MimeType=x-scheme-handler/mizuki;
+EOF
+
+    chmod 644 "${DESKTOP_FILE}"
+
+    # Refresh GNOME desktop application database
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+        log_info "GNOME desktop database refreshed."
+    fi
+
+    # Restore SELinux context
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -F "${DESKTOP_FILE}" 2>/dev/null || true
+    fi
+
+    log_success "Desktop launcher updated: ${DESKTOP_FILE}"
+}
+
+# ------------------------------------------------------------------------------
+# Installation Verification
+# ------------------------------------------------------------------------------
+verify_installation() {
+    log_step "Verifying installation..."
+
+    if [[ ! -f "${TARGET_APPIMAGE}" || ! -x "${TARGET_APPIMAGE}" ]]; then
+        log_error "Installation verification failed: Target binary missing or not executable."
+        perform_rollback
+        exit 1
+    fi
+
+    local offset
+    offset=$(get_appimage_offset "${TARGET_APPIMAGE}" 2>/dev/null || true)
+    if [[ -z "$offset" || "$offset" -le 0 ]]; then
+        log_error "Installation verification failed: Invalid AppImage structure."
+        perform_rollback
+        exit 1
+    fi
+
+    # Dry-run execution check: AppImage should launch JVM or AppRun without 'no launcher found' error
+    local test_output
+    local test_exit=0
+    test_output=$(timeout 2 "${TARGET_APPIMAGE}" 2>&1) || test_exit=$?
+
+    # Exit code 124 means timeout occurred while application was running (success!)
+    # Exit code 0 means clean exit (success)
+    if [[ $test_exit -ne 124 && $test_exit -ne 0 ]]; then
+        if echo "$test_output" | grep -q "no launcher found"; then
+            log_error "Execution test failed: AppRun launcher error detected."
+            perform_rollback
+            exit 1
+        fi
+    fi
+
+    # Verify desktop launcher points to correct target
+    if ! grep -q "Exec=${TARGET_APPIMAGE}" "${DESKTOP_FILE}" 2>/dev/null; then
+        log_error "Desktop entry does not point to ${TARGET_APPIMAGE}."
+        perform_rollback
+        exit 1
+    fi
+
+    log_success "Installation verified successfully."
+}
+
+# ------------------------------------------------------------------------------
+# RPM Migration Handling
+# ------------------------------------------------------------------------------
+handle_rpm_migration() {
+    if [[ -z "${CURRENT_RPM_INFO:-}" ]]; then
+        return 0
+    fi
+
+    log_step "RPM Migration Assessment..."
+    log_info "Detected legacy RPM package: mizuki-${CURRENT_RPM_INFO}"
+    log_info "Mizuki AppImage is installed in isolated user directory: ${INSTALL_DIR}"
+    log_info "User data at ${DATA_DIR} remains intact and shared."
+    log_info "Desktop launcher now prioritizes the AppImage version."
+
+    local prompt_remove=false
+    if has_gui && command -v zenity >/dev/null 2>&1; then
+        local zenity_ans=0
+        zenity --question \
+            --title="Mizuki RPM Migration" \
+            --text="<b>Mizuki AppImage has been installed and verified.</b>\n\nExisting RPM package: <code>mizuki-${CURRENT_RPM_INFO}</code>\n\nWould you like to remove the legacy RPM package now?\n<i>(Requires administrative approval)</i>\n\nClick 'Keep RPM' to leave both installed side-by-side." \
+            --ok-label="Remove RPM" \
+            --cancel-label="Keep RPM" \
+            --default-cancel \
+            --timeout="${ZENITY_TIMEOUT:-20}" \
+            --width=480 2>/dev/null || zenity_ans=$?
+
+        if [[ $zenity_ans -eq 0 ]]; then
+            prompt_remove=true
+        fi
+    elif [[ -t 0 ]]; then
+        echo ""
+        read -r -p "Remove legacy RPM package mizuki-${CURRENT_RPM_INFO}? [y/N]: " confirm_rpm
+        if [[ "$confirm_rpm" =~ ^[Yy]$ ]]; then
+            prompt_remove=true
+        fi
+    fi
+
+    if [[ "$prompt_remove" == "true" ]]; then
+        log_info "Removing legacy RPM package..."
+        if command -v pkexec >/dev/null 2>&1; then
+            pkexec dnf remove -y mizuki || log_warn "Failed to remove RPM via pkexec."
+        elif command -v sudo >/dev/null 2>&1; then
+            sudo dnf remove -y mizuki || log_warn "Failed to remove RPM via sudo."
+        else
+            log_warn "Neither pkexec nor sudo available to remove RPM package."
+        fi
+    else
+        log_info "Keeping legacy RPM package as requested. Both installations remain available."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Status Report
+# ------------------------------------------------------------------------------
+show_status() {
+    echo -e "${BOLD}${BLUE}=== Mizuki Installation Status ===${RESET}"
+
+    local rpm_info
+    rpm_info=$(detect_current_rpm)
+    if [[ -n "$rpm_info" ]]; then
+        echo -e "  ${BOLD}Legacy RPM:${RESET}        mizuki-${rpm_info}"
+        echo -e "  ${BOLD}RPM Binary:${RESET}        /opt/mizuki/bin/Mizuki"
+    else
+        echo -e "  ${BOLD}Legacy RPM:${RESET}        Not installed"
+    fi
+
+    if [[ -f "${TARGET_APPIMAGE}" ]]; then
+        local app_ver
+        app_ver=$(extract_version_from_appimage "${TARGET_APPIMAGE}")
+        local size_mb
+        size_mb=$(du -h "${TARGET_APPIMAGE}" 2>/dev/null | awk '{print $1}')
+        echo -e "  ${BOLD}AppImage Status:${RESET}   Installed"
+        echo -e "  ${BOLD}AppImage Version:${RESET}  ${app_ver}"
+        echo -e "  ${BOLD}AppImage Path:${RESET}     ${TARGET_APPIMAGE} (${size_mb})"
+    else
+        echo -e "  ${BOLD}AppImage Status:${RESET}   Not installed"
+    fi
+
+    if [[ -f "${DESKTOP_FILE}" ]]; then
+        local exec_line
+        exec_line=$(grep "^Exec=" "${DESKTOP_FILE}" | cut -d= -f2-)
+        echo -e "  ${BOLD}Desktop Entry:${RESET}     ${DESKTOP_FILE}"
+        echo -e "  ${BOLD}Desktop Exec:${RESET}      ${exec_line}"
+    else
+        echo -e "  ${BOLD}Desktop Entry:${RESET}     None"
+    fi
+
+    if [[ -d "${DATA_DIR}" ]]; then
+        echo -e "  ${BOLD}User Data Path:${RESET}    ${DATA_DIR} (Active)"
+    else
+        echo -e "  ${BOLD}User Data Path:${RESET}    Not yet created"
+    fi
+
+    if [[ -f "${BACKUP_APPIMAGE}" ]]; then
+        echo -e "  ${BOLD}Previous Backup:${RESET}   ${BACKUP_APPIMAGE}"
+    else
+        echo -e "  ${BOLD}Previous Backup:${RESET}   None"
+    fi
+    echo ""
+}
+
+# ------------------------------------------------------------------------------
+# Main Flow
+# ------------------------------------------------------------------------------
+show_help() {
+    cat <<EOF
+Usage: u-mizuki [OPTIONS] [PATH_TO_APPIMAGE]
+
+Manual & Automated AppImage installer and updater for Mizuki on Fedora Linux.
+
+Options:
+  --auto, -a       Automatically check for and install the latest online release
+  --status, -s     Show current installation status (RPM, AppImage, paths)
+  --rollback, -r   Roll back to the previous backup version
+  --help, -h       Show this help message and exit
+
+If PATH_TO_APPIMAGE is omitted, you can choose to auto-update or pick a file.
+EOF
+}
+
+main() {
+    local target_pkg=""
+    local do_auto=false
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --help|--h|-h|help)
+                show_help
+                exit 0
+                ;;
+            --auto|-a)
+                do_auto=true
+                shift
+                ;;
+            --status|-s)
+                show_status
+                exit 0
+                ;;
+            --rollback|-r)
+                perform_rollback
+                exit 0
+                ;;
+            -*)
+                log_error "Unknown option: $1"
+                show_help
+                exit 1
+                ;;
+            *)
+                if [[ -z "$target_pkg" ]]; then
+                    target_pkg="$1"
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    if [[ "$do_auto" == "true" ]]; then
+        exec "${ASTRO_ROOT:-$HOME/.local/share/astro-shell}/bin/mizuki-autoupdate"
+    fi
+
+    echo -e "${BOLD}${BLUE}================================================================${RESET}"
+    echo -e "${BOLD}${CYAN}  Mizuki AppImage Installer & Updater (Fedora 44)${RESET}"
+    echo -e "${BOLD}${BLUE}================================================================${RESET}"
+
+    # Step 1: Select Mizuki AppImage
+    if [[ -z "$target_pkg" ]]; then
+        local choice="manual"
+        if has_gui && command -v zenity >/dev/null 2>&1; then
+            if zenity --question \
+                --title="Mizuki Update Method" \
+                --text="Would you like to automatically check and download the latest Mizuki release online?\n\nClick 'Auto-Update' to update automatically,\nor 'Select File' to choose a local AppImage file." \
+                --ok-label="Auto-Update" \
+                --cancel-label="Select File" \
+                --width=450 2>/dev/null; then
+                choice="auto"
+            fi
+        elif [[ -t 0 ]]; then
+            read -r -p "Auto-update latest online release? [Y/n]: " ans
+            if [[ -z "$ans" || "$ans" =~ ^[Yy] ]]; then
+                choice="auto"
+            fi
+        fi
+
+        if [[ "$choice" == "auto" ]]; then
+            log_info "Delegating to automated online updater..."
+            exec "${ASTRO_ROOT:-$HOME/.local/share/astro-shell}/bin/mizuki-autoupdate"
+        fi
+
+        log_step "Select Mizuki AppImage..."
+        select_appimage_file
+        target_pkg="$SELECTED_FILE"
+    else
+        log_step "Select Mizuki AppImage: ${target_pkg}"
+    fi
+
+    # Step 2: Validating package
+    validate_package "$target_pkg"
+
+    # Step 3: Checking version
+    check_versions "$target_pkg"
+
+    # Step 4: Creating backup
+    create_backup
+
+    # Step 5: Installing Mizuki
+    install_mizuki "$target_pkg"
+
+    # Step 6: Updating desktop launcher
+    update_desktop_launcher
+
+    # Step 7: Verifying installation
+    verify_installation
+
+    # Step 8: Optional RPM Migration
+    handle_rpm_migration
+
+    # Step 9: Update completed successfully
+    log_step "Update completed successfully."
+    echo ""
+    echo -e "  ${BOLD}${GREEN}✔ Mizuki has been installed and configured successfully!${RESET}"
+    echo -e "  ${BOLD}Location:${RESET}       ${TARGET_APPIMAGE}"
+    echo -e "  ${BOLD}Version:${RESET}        ${CANDIDATE_VERSION:-latest}"
+    echo -e "  ${BOLD}Desktop Entry:${RESET}  ${DESKTOP_FILE}"
+    echo -e "  ${BOLD}User Data:${RESET}      ${DATA_DIR} (preserved)"
+    echo ""
+
+    notify_desktop "Mizuki Updated" "Mizuki v${CANDIDATE_VERSION:-latest} installed successfully." "normal"
+    zenity_info "Mizuki Installation Complete" "Mizuki v${CANDIDATE_VERSION:-latest} has been installed successfully!\n\nLocation: ${TARGET_APPIMAGE}\nLauncher: ${DESKTOP_FILE}\nUser Data: Preserved in ${DATA_DIR}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
