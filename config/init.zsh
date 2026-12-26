@@ -62,7 +62,7 @@ fi
 # 6. Starship Prompt & VTE / Ptyxis Working Directory Tracking
 # ------------------------------------------------------------------------------
 if [[ "${TERM:-dumb}" != "dumb" ]] && command -v starship >/dev/null 2>&1; then
-    eval "$(starship init zsh)"
+    source "$ASTRO_ROOT/config/prompt.sh" zsh
 fi
 
 # Ensure VTE OSC 7 working directory reporting is active so opening terminals

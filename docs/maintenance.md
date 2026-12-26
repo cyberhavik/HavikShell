@@ -26,6 +26,8 @@ Run the following command, then open a fresh terminal.
 bash ~/.local/share/astro-shell/uninstall.sh
 ```
 
+If an older installation shows a missing Starship error or a blank prompt, press **Ctrl+D** at an empty prompt and open a new terminal tab. The uninstall has already finished if you saw “Files archived”.
+
 This removes the startup hooks and font link, restores saved Ptyxis preferences and archives the managed files. System packages, caches, history and backups remain.
 
 ## 🧪 Run the tests in a temporary home
@@ -36,6 +38,7 @@ Run these from an extracted copy as a regular user with the dependencies install
 bash tests/wizard.sh
 bash tests/developer.sh
 bash tests/smoke.sh
+bash tests/uninstall-prompt.sh
 ```
 
 The tests cover menu choices, cancellation, repeat installs, profile switching and restoration on uninstall.

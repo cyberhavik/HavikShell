@@ -14,4 +14,5 @@ if [[ -f $HOME/.local/state/astro-shell/appearance.json ]]; then
 fi
 dest=$(mktemp -d "$HOME/.local/state/astro-shell/removed.XXXXXXXX")
 mv "$target" "$dest/"
-echo "Restart your shell. Files archived in $dest. System packages kept."
+echo "Files archived in $dest. System packages kept."
+echo 'Open a new terminal tab to finish uninstalling. Existing tabs may still have HavikShell commands loaded.'

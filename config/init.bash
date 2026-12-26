@@ -58,7 +58,7 @@ if command -v fzf >/dev/null; then
 fi
 # Starship Prompt & Zoxide Navigation
 if [[ "${TERM:-dumb}" != "dumb" ]] && command -v starship >/dev/null 2>&1; then
-    eval "$(starship init bash)"
+    source "$ASTRO_ROOT/config/prompt.sh" bash
 fi
 if command -v zoxide >/dev/null 2>&1; then
     eval "$(zoxide init bash)"
