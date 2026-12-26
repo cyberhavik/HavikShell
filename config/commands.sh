@@ -389,39 +389,49 @@ flatseal()      { _astro_launch_flatpak "flatseal" "Flatseal Permissions Manager
 bazaar()        { _astro_launch_flatpak "bazaar" "Bazaar App Store"               "$@"; }
 notes()         { _astro_launch_flatpak "notes" "Notes Desktop App"              "$@"; }
 
-# --- Code / VS Code / Antigravity IDE Launcher ---
+# Google ships the IDE separately from the Antigravity desktop app and agy.
+_astro_ide_launcher() {
+    local root="$HOME/.local/share/antigravity-ide"
+    if [[ -x "$root/bin/antigravity-ide" ]]; then
+        printf '%s\n' "$root/bin/antigravity-ide"
+    elif [[ -x "$root/antigravity-ide" ]]; then
+        printf '%s\n' "$root/antigravity-ide"
+    else
+        _astro_binary antigravity-ide
+    fi
+}
+
 antigravity() {
     if _astro_is_help_flag "${1:-}"; then
-        printf '\033[1;36m╭──────────────────────────────────────────────────────────────╮\033[0m\n'
-        printf '\033[1;36m│\033[0m  \033[1;35mcode\033[0m / \033[1;35mvscode\033[0m / \033[1;35mantigravity\033[0m — Launch Code Editor / IDE     \033[1;36m│\033[0m\n'
-        printf '\033[1;36m╰──────────────────────────────────────────────────────────────╯\033[0m\n'
-        printf '  \033[1;33mUsage:\033[0m   code [folder_or_file]        (e.g. code .)\n'
-        printf '           vscode [folder_or_file]      (e.g. vscode .)\n'
-        printf '           antigravity [folder_or_file] (e.g. antigravity .)\n'
-        printf '  \033[1;33mFlags:\033[0m   -h, --h, --help              Show this help message\n'
+        echo 'Usage: antigravity [options] [folder_or_file]'
+        echo 'Open Google Antigravity IDE. Use antigravity . for the current folder.'
         return 0
     fi
-    if [[ -x "$HOME/.local/opt/antigravity/antigravity" ]]; then
-        ("$HOME/.local/opt/antigravity/antigravity" "$@" >/dev/null 2>&1 &)
-    elif [[ -x "/usr/bin/code" ]]; then
-        (/usr/bin/code "$@" >/dev/null 2>&1 &)
+    local ide answer
+    if ! ide=$(_astro_ide_launcher); then
+        echo 'Antigravity IDE is missing. Run update-antigravity --ide to install it.' >&2
+        [[ -t 0 && -t 2 ]] || return 127
+        printf 'Download and install Antigravity IDE from Google for this user? [y/N] ' >&2
+        IFS= read -r answer || return 1
+        case "$answer" in
+            y|Y|yes|YES) "$ASTRO_ROOT/bin/update-antigravity" --ide || return $? ;;
+            *) return 127 ;;
+        esac
+        ide=$(_astro_ide_launcher) || {
+            echo 'Antigravity IDE launcher unavailable after installation.' >&2
+            return 127
+        }
+    fi
+    _astro_remind antigravity-ide 'Complete Google sign-in in Antigravity IDE if prompted.'
+    if [[ $ide == "$HOME/.local/share/antigravity-ide/antigravity-ide" ]]; then
+        ("$ide" "$@" &)
     else
-        _astro_launch_flatpak code "Visual Studio Code" "$@"
+        "$ide" "$@"
     fi
 }
 
 code() {
-    if [[ -x "/usr/bin/code" ]]; then
-        if _astro_is_help_flag "${1:-}"; then
-            /usr/bin/code --help
-            return 0
-        fi
-        (/usr/bin/code "$@" >/dev/null 2>&1 &)
-    elif flatpak info com.visualstudio.code >/dev/null 2>&1; then
-        _astro_launch_flatpak "code" "Visual Studio Code" "$@"
-    else
-        antigravity "$@"
-    fi
+    _astro_launch_flatpak code "Visual Studio Code" "$@"
 }
 
 vscode() {

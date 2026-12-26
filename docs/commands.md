@@ -46,6 +46,8 @@ Personal downloads include Google’s Antigravity CLI on glibc Linux (x86-64 and
 
 Run `agy on`, `agy tui` or `agy "your question"` in a terminal. If you’re signed out, the CLI opens your browser before continuing. Over SSH or without a desktop, follow the printed link. Use `agy login --no-browser` if the browser doesn’t open. Scripts exit with a reminder when sign-in is needed. `agy off` disables prompts and `agy logout` signs out.
 
+Use `antigravity .` to open the current folder in Google Antigravity IDE. If the IDE is missing, confirm the download from Google or run `update-antigravity --ide` to install it under `~/.local/share/antigravity-ide`. The launcher also recognizes `antigravity-ide` on PATH. Use `code .` or `vscode .` for Visual Studio Code.
+
 Setup uses pipx for Sofia and, with media enabled, spotDL. For GitHub access use `gh auth login --web`. For private Spotify content add `--user-auth` to your spotDL command. Astro Claude and the Antigravity desktop application require separate installations.
 
 Run `havik-apps --list` to list desktop launchers, `havik-apps spotify vlc` to install selected apps or `havik-apps --all` to install the collection. Missing apps offer installation on first interactive launch. These installs add Flathub for your user and keep apps after HavikShell is removed.

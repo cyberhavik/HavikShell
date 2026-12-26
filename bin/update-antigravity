@@ -6,7 +6,7 @@
 #   update-antigravity --check        # Check installed vs latest versions only
 #   update-antigravity --wait         # Wait until App closes, then apply staged/latest update
 #   update-antigravity --app          # Only Desktop App
-#   update-antigravity --ide          # Only Antigravity IDE
+#   update-antigravity --ide          # Install or update Antigravity IDE only
 #   update-antigravity --cli          # Only Antigravity CLI (agy)
 #   update-antigravity --rollback     # Restore previous Desktop App / IDE backup
 # ==============================================================================
@@ -180,7 +180,7 @@ download_verified() {
 # backs up old target_dir -> bak_dir, and swaps atomically.
 extract_and_swap() {
   local label="$1" archive="$2" target_dir="$3" bak_dir="$4" expected_bin="$5" version="$6"
-  local parent tmp_root payload
+  local parent tmp_root payload previous=no
 
   parent="$(dirname "$target_dir")"
   mkdir -p "$parent"
@@ -212,6 +212,14 @@ extract_and_swap() {
     err "Expected binary (${expected_bin//|/ or }) not found inside extracted $label archive!"
     return 1
   fi
+  if [[ $target_dir == "$IDE_DIR" ]] && ! python3 -c '
+import json, sys
+with open(sys.argv[1]) as f:
+    sys.exit(json.load(f).get("applicationName") != "antigravity-ide")
+' "$payload/resources/app/product.json"; then
+    err "Downloaded archive does not identify itself as Antigravity IDE."
+    return 1
+  fi
   chmod +x "$payload/$found_bin"
   # Keep 'antigravity' symlink if newer releases ship 'antigravity-app'
   if [[ "$found_bin" == "antigravity-app" && ! -e "$payload/antigravity" ]]; then
@@ -220,20 +228,25 @@ extract_and_swap() {
   echo "$version" > "$payload/VERSION"
 
   # Atomic-ish swap with rollback backup
-  rm -rf "$bak_dir"
   if [[ -d "$target_dir" ]]; then
+    rm -rf "$bak_dir"
     mv "$target_dir" "$bak_dir"
+    previous=yes
   fi
 
   if ! mv "$payload" "$target_dir"; then
     err "Failed to move new $label into $target_dir — restoring backup!"
-    [[ -d "$bak_dir" ]] && mv "$bak_dir" "$target_dir"
+    if [[ $previous == yes ]]; then mv "$bak_dir" "$target_dir"; fi
     return 1
   fi
 
   rm -rf "$tmp_root"
   trap - RETURN
-  ok "$label updated to v${version} (backup kept at $bak_dir)"
+  if [[ $previous == yes ]]; then
+    ok "$label updated to v${version} (backup kept at $bak_dir)"
+  else
+    ok "$label installed at $target_dir (v${version})"
+  fi
 }
 
 do_rollback() {
@@ -350,8 +363,14 @@ update_ide() {
   echo
   printf "${BOLD}── Antigravity IDE ────────────────────────────────────${RESET}\n"
   if [[ "$cur" == "not installed" ]]; then
-    info "Antigravity IDE not installed at $IDE_DIR (skipping)."
-    return 0
+    if [[ $MODE != ide ]]; then
+      info "Antigravity IDE not installed (skipping). Use update-antigravity --ide to install."
+      return 0
+    fi
+    if [[ -e $IDE_DIR || -L $IDE_DIR ]]; then
+      err "Refusing to replace an unrecognized installation at $IDE_DIR."
+      return 1
+    fi
   fi
   info "Installed: v${cur}  |  Latest: v${latest}  (${ARCH})"
 
@@ -360,7 +379,7 @@ update_ide() {
     return 1
   fi
 
-  if version_eq "$cur" "$latest"; then
+  if version_eq "$cur" "$latest" && [[ -x "$IDE_DIR/antigravity-ide" ]]; then
     ok "Antigravity IDE is already up to date (v${cur})"
     return 0
   fi

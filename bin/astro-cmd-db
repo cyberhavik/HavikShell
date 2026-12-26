@@ -75,7 +75,7 @@ emit_catalog() {
 [HAVIK]   │ update-antigravity --check                     │ Check installed vs latest Antigravity versions without updating
 [HAVIK]   │ update-antigravity --wait                      │ Wait for Antigravity App to close, then apply staged update
 [HAVIK]   │ update-antigravity --app                       │ Update Antigravity Desktop App only
-[HAVIK]   │ update-antigravity --ide                       │ Update Antigravity IDE only
+[HAVIK]   │ update-antigravity --ide                       │ Install or update Google Antigravity IDE only
 [HAVIK]   │ update-antigravity --cli                       │ Update Antigravity CLI (agy) only
 [HAVIK]   │ update-antigravity --rollback                  │ Roll back Antigravity Desktop App / IDE to previous backup
 [HAVIK]   │ f                                              │ Auto-correct the last failed command (pay-respects)
