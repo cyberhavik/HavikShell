@@ -59,9 +59,19 @@ group() {
         done
     fi
 }
+tools+=(xdg-utils gzip bzip2 nano)
+case $manager in
+    apt-get) tools+=(apt-file 7zip unrar-free pipx gh) ;;
+    pacman) tools+=(7zip unrar python-pipx github-cli) ;;
+    *) tools+=(7zip unrar pipx gh) ;;
+esac
 group "${base[@]}"
 group "${tools[@]}"
-if [[ $media == yes ]]; then group mpv yt-dlp chafa; fi
+if [[ $media == yes ]]; then
+    group mpv yt-dlp chafa
+    if [[ $manager == dnf || $manager == yum ]]; then group ffmpeg-free; else group ffmpeg; fi
+fi
+if [[ $media == yes || ${apps:-no} == yes ]]; then group flatpak; fi
 if [[ $appearance == yes ]]; then
     if [[ $manager == zypper ]] && command -v python3 >/dev/null; then
         desktop+=("python$(python3 -c 'import sys; print("%d%d" % sys.version_info[:2])')-gobject")

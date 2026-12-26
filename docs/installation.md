@@ -5,7 +5,7 @@
 
 # 🐧 Installation and Linux compatibility
 
-[🚀 Quick install](../README.md#install) · [📦 Download v1.0.0](https://github.com/cyberhavik/HavikShell/archive/refs/tags/v1.0.0.tar.gz) · [📝 Release notes](https://github.com/cyberhavik/HavikShell/releases/tag/v1.0.0)
+[🚀 Quick install](../README.md#install) · [📦 Download v1.1.0](https://github.com/cyberhavik/HavikShell/archive/refs/tags/v1.1.0.tar.gz) · [📝 Release notes](https://github.com/cyberhavik/HavikShell/releases/tag/v1.1.0)
 
 > [!NOTE]
 > Upgrading an earlier installation? HavikShell uses the existing `astro-shell` settings and backup directories. The `astro` shortcut still works.
@@ -16,11 +16,11 @@
 
 ### 🧳 Portable installer for x86-64
 
-Download the [HavikShell portable launcher](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/HavikShell-1.0.0-x86_64.run) to run a single executable without installing a desktop package. In your file manager, open **Properties → Permissions**, allow execution and launch the file. Or open a terminal in the download folder and run
+Download the [HavikShell portable launcher](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/HavikShell-1.1.0-x86_64.run) to run a single executable without installing a desktop package. In your file manager, open **Properties → Permissions**, allow execution and launch the file. Or open a terminal in the download folder and run
 
 ```bash
-chmod +x HavikShell-1.0.0-x86_64.run
-./HavikShell-1.0.0-x86_64.run
+chmod +x HavikShell-1.1.0-x86_64.run
+./HavikShell-1.1.0-x86_64.run
 ```
 
 This build includes GTK and VTE. It needs a glibc-based Linux desktop, Bash, tar, gzip and permission to run temporary files under `/tmp`. The launcher extracts into a private temporary folder and removes it on normal exit. You can move or delete the launcher after closing it. Terminal settings and tools you choose to install remain in your account. Add `--cli` for text mode.
@@ -40,16 +40,16 @@ Choose your download for **64-bit Intel or AMD Linux**. Open the package in your
 
 | Linux system | Download | Install or launch |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint | [DEB](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup_1.0.0_amd64.deb) | `sudo apt install ./havikshell-setup_1.0.0_amd64.deb` |
-| Fedora and compatible RPM systems | [RPM](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup-1.0.0-1.x86_64.rpm) | `sudo dnf install ./havikshell-setup-1.0.0-1.x86_64.rpm` |
-| Arch and derivatives | [Arch](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup-1.0.0-1-x86_64.pkg.tar.zst) | `sudo pacman -U ./havikshell-setup-1.0.0-1-x86_64.pkg.tar.zst` |
-| Other compatible desktops | [AppImage](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/HavikShell-1.0.0-x86_64.AppImage) | `chmod +x ./HavikShell-1.0.0-x86_64.AppImage && ./HavikShell-1.0.0-x86_64.AppImage` |
+| Debian, Ubuntu, Mint | [DEB](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup_1.1.0_amd64.deb) | `sudo apt install ./havikshell-setup_1.1.0_amd64.deb` |
+| Fedora and compatible RPM systems | [RPM](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup-1.1.0-1.x86_64.rpm) | `sudo dnf install ./havikshell-setup-1.1.0-1.x86_64.rpm` |
+| Arch and derivatives | [Arch](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup-1.1.0-1-x86_64.pkg.tar.zst) | `sudo pacman -U ./havikshell-setup-1.1.0-1-x86_64.pkg.tar.zst` |
+| Other compatible desktops | [AppImage](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/HavikShell-1.1.0-x86_64.AppImage) | `chmod +x ./HavikShell-1.1.0-x86_64.AppImage && ./HavikShell-1.1.0-x86_64.AppImage` |
 
 **First time?** Leave **Default** selected and click **Continue**. Check the plan, then click **Install**. Choose **Custom** to limit changes to one shell or skip system packages. If Linux asks for a password, type it in the progress window and press Enter. Open a new terminal when setup finishes.
 
 ![HavikShell Setup with Default selected alongside Custom and Developer Personal Config](desktop.png)
 
-The GUI needs glibc 2.34 or newer, GTK 3.24 and GTK 3 VTE 2.91. The AppImage uses these libraries from your system. If FUSE is unavailable, add `--appimage-extract-and-run` when launching it. Add `--cli` for text mode. Check downloads against [SHA256SUMS](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/SHA256SUMS). Packages are unsigned.
+The GUI needs glibc 2.34 or newer, GTK 3.24 and GTK 3 VTE 2.91. The AppImage uses these libraries from your system. If FUSE is unavailable, add `--appimage-extract-and-run` when launching it. Add `--cli` for text mode. Check downloads against [SHA256SUMS](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/SHA256SUMS). Packages are unsigned.
 
 To undo your shell changes, reopen Setup and choose **Uninstall** before removing the desktop package. Removing the package alone leaves your terminal settings in place.
 
@@ -118,6 +118,7 @@ From an extracted copy, use these commands for more control.
 | `bash install.sh --custom` | Start with the individual questions. |
 | `bash install.sh --default` | Skip the wizard and install defaults. Administrator authentication may still be needed. |
 | `bash install.sh --portable` | Use home-only mode, skip the wizard and leave desktop settings unchanged. |
+| `bash install.sh --default --apps` | Also install the [desktop app collection](../config/apps.txt) through user Flatpak. This can take several gigabytes. Add `--dry-run` to preview. |
 | `bash install.sh --no-deps` | Use existing tools without package transactions, asset downloads or appearance changes. |
 
 ---

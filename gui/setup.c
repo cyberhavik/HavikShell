@@ -409,8 +409,8 @@ int main(int argc, char **argv) {
         gtk_box_pack_start(GTK_BOX(shell_row),shells[i],TRUE,TRUE,0);
     }
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(shells[0]),TRUE);
-    const char *checks[]={"System packages  ·  requires sudo or doas","Personal tools  ·  Starship, fonts and command correction",
-        "Ptyxis appearance  ·  Catppuccin Mocha","Media tools  ·  MPV, yt-dlp and Chafa"};
+    const char *checks[]={"System packages  ·  requires sudo or doas","Personal tools  ·  Starship, fonts, Antigravity CLI and Sofia",
+        "Ptyxis appearance  ·  Catppuccin Mocha","Media tools  ·  MPV, yt-dlp, Chafa, FFmpeg, Flatpak and spotDL"};
     for(int i=0;i<4;i++){
         settings[i]=gtk_check_button_new_with_label(checks[i]);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(settings[i]),TRUE);

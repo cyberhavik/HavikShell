@@ -2,7 +2,7 @@
 # Build from a clean source tree. Keep the output outside the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=1.0.0
+version=1.1.0
 out=${1:?Pass an absolute output directory}
 [[ $out == /* ]] || exit 2
 mkdir -p "$out"

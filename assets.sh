@@ -55,6 +55,17 @@ if [[ -n ${star:-} ]]; then
         ln -s uapp bin/universal-app-installer
     fi
 fi
+if ! type -P agy >/dev/null && ! bin/astro-install-agy; then
+    echo 'Antigravity unavailable. Retry with astro-install-agy after setup.' >&2
+fi
+install_python_tool() {
+    if type -P "$1" >/dev/null; then return; fi
+    if ! command -v pipx >/dev/null || ! pipx install "$2"; then
+        printf 'Install pipx, then run pipx install %s for %s.\n' "$2" "$1" >&2
+    fi
+}
+install_python_tool sofia 'https://github.com/cyberhavik/sofia/archive/6ed2a09f64f4ced880c321964a4ae9a1aae2cf7c.zip'
+if [[ $media == yes ]]; then install_python_tool spotdl spotdl; fi
 if ! command -v unzip >/dev/null; then
     echo 'Install a Nerd Font separately for prompt icons. unzip is unavailable.'
     rm -f download

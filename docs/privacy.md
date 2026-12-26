@@ -13,6 +13,7 @@
 ## 🌐 What goes online
 
 - **Search and history.** The finder downloads [tldr-pages](https://github.com/tldr-pages/tldr) on first use. `howto` searches locally, including when there’s no match. The developer preset includes history settings only.
+- **Additional tools.** Personal downloads can contact Google for Antigravity, GitHub for Sofia and Python package indexes through pipx. The CLI handles browser sign-in and stores its own credentials. HavikShell stores the on/off setting and reminder markers. Removing the shell leaves pipx apps and Flatpaks installed.
 - **Online services.** Downloads contact package and release hosts. Commands such as `search`, `yt`, `weather` and `agy` send requests to their providers when you run them. Avoid putting private information in those requests.
 
 > [!IMPORTANT]

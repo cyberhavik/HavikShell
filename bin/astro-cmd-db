@@ -63,6 +63,11 @@ emit_catalog() {
 [HAVIK]   │ open .                                         │ Open current folder in GNOME Files (Nautilus)
 [HAVIK]   │ agy "<question or task>"                       │ Ask Antigravity AI and print output in normal terminal
 [HAVIK]   │ agy -c "<follow-up question>"                  │ Continue last Antigravity AI conversation in normal terminal
+[HAVIK]   │ havik-apps --list                              │ List desktop apps available through havik-apps
+[HAVIK]   │ astro-install-agy                              │ Install the verified Antigravity CLI
+[HAVIK]   │ agy login                                      │ Sign in to Antigravity in your browser
+[HAVIK]   │ agy login --no-browser                         │ Sign in using a link on another device
+[HAVIK]   │ agy logout                                     │ Sign out of Antigravity
 [HAVIK]   │ agy on                                         │ Turn ON Antigravity AI terminal command
 [HAVIK]   │ agy off                                        │ Turn OFF Antigravity AI terminal command
 [HAVIK]   │ agy status                                     │ Check if Antigravity AI terminal command is ON or OFF

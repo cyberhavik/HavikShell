@@ -278,7 +278,7 @@ update_cli() {
   echo
   printf "${BOLD}── Antigravity CLI (agy) ──────────────────────────────${RESET}\n"
   if ! command -v agy >/dev/null 2>&1; then
-    warn "agy CLI not installed. Install with: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    warn "Antigravity CLI missing. Run astro-install-agy to install it."
     return 0
   fi
   local before after

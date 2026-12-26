@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install only missing desktop apps, without replacing native installations.
+set -euo pipefail
+catalog="$(dirname "$0")/../config/apps.txt"
+if [[ ${1:-} == --list ]]; then cat "$catalog"; exit 0; fi
+if ! command -v flatpak >/dev/null; then
+    echo 'Install Flatpak first, then retry havik-apps.' >&2
+    exit 127
+fi
+if [[ $# == 0 ]]; then
+    echo 'Usage: havik-apps --list | --all | APP [APP ...]' >&2
+    exit 2
+fi
+if [[ $1 == --all ]]; then
+    mapfile -t apps < <(cut -d' ' -f1 "$catalog")
+else
+    apps=("$@")
+fi
+failed=0
+ready=no
+for app in "${apps[@]}"; do
+    id=$(awk -v name="$app" '$1 == name {print $2; exit}' "$catalog")
+    if [[ -z $id ]]; then
+        echo "Unknown app $app. See havik-apps --list." >&2
+        failed=1
+        continue
+    fi
+    if [[ $app == chrome ]] && type -P google-chrome >/dev/null; then continue; fi
+    if type -P -- "$app" >/dev/null || flatpak info "$id" >/dev/null 2>&1; then continue; fi
+    if [[ $ready == no ]]; then
+        flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+        ready=yes
+    fi
+    if ! flatpak install --user -y flathub "$id"; then
+        echo "Could not install $app ($id)." >&2
+        failed=1
+    fi
+done
+exit "$failed"

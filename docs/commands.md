@@ -42,7 +42,15 @@ Type `havikshell` to open the guide in your terminal. Press <kbd>Ctrl</kbd> + <k
 
 ## 🧩 Optional apps and system helpers
 
-The [shared command file](../config/commands.sh) includes launchers for Flatpak apps, VS Code, Spotify, Antigravity, Sofia and Astro Claude. Install and sign in to those apps separately. AppImage, Mizuki, Stream Goat and Antigravity management scripts run when invoked. Compatible x86-64 desktops also receive UApp when appearance and downloads are selected. It requires GTK4 and Libadwaita.
+Personal downloads include Google’s Antigravity CLI on glibc Linux (x86-64 and ARM64). Setup reuses an existing CLI. Run `astro-install-agy` to retry a failed download.
+
+Run `agy on`, `agy tui` or `agy "your question"` in a terminal. If you’re signed out, the CLI opens your browser before continuing. Over SSH or without a desktop, follow the printed link. Use `agy login --no-browser` if the browser doesn’t open. Scripts exit with a reminder when sign-in is needed. `agy off` disables prompts and `agy logout` signs out.
+
+Setup uses pipx for Sofia and, with media enabled, spotDL. For GitHub access use `gh auth login --web`. For private Spotify content add `--user-auth` to your spotDL command. Astro Claude and the Antigravity desktop application require separate installations.
+
+Run `havik-apps --list` to list desktop launchers, `havik-apps spotify vlc` to install selected apps or `havik-apps --all` to install the collection. Missing apps offer installation on first interactive launch. These installs add Flathub for your user and keep apps after HavikShell is removed.
+
+AppImage, Mizuki, Stream Goat and Antigravity management scripts run when invoked. Compatible x86-64 desktops also receive UApp when appearance and downloads are selected. It requires GTK4 and Libadwaita.
 
 The [GDM wallpaper and Waydroid helpers](../extras/) are provided for manual review. Setup does not activate them.
 

@@ -1,0 +1,14 @@
+spotify com.spotify.Client
+chrome com.google.Chrome
+brave com.brave.Browser
+discord com.discordapp.Discord
+vlc org.videolan.VLC
+obs com.obsproject.Studio
+stremio com.stremio.Stremio
+protonvpn com.protonvpn.www
+whatsie com.ktechpit.whatsie
+bottles com.usebottles.bottles
+flatseal com.github.tchx84.Flatseal
+bazaar io.github.kolunmi.Bazaar
+notes io.github.nuttyartist.notes
+code com.visualstudio.code

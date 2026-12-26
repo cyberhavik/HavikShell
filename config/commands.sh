@@ -11,6 +11,28 @@ _astro_is_help_flag() {
     esac
 }
 
+# Resolve external executables even when a shell function has the same name.
+_astro_binary() {
+    if [[ -n ${ZSH_VERSION:-} ]]; then whence -p "$1"; else type -P "$1"; fi
+}
+
+_astro_require() {
+    local tool
+    for tool in "$@"; do
+        if ! _astro_binary "$tool" >/dev/null; then
+            printf 'HavikShell needs %s. Install it or rerun setup with the relevant tools enabled.\n' "$tool" >&2
+            return 127
+        fi
+    done
+}
+
+_astro_remind() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/astro-shell/reminders"
+    [[ -t 0 && ! -e "$dir/$1" ]] || return 0
+    printf '%s\n' "$2" >&2
+    mkdir -p "$dir" && touch "$dir/$1"
+}
+
 # ==============================================================================
 # 1. EXISTING CUSTOM COMMANDS (Preserved & Enhanced with -h / --h / --help)
 # ==============================================================================
@@ -30,6 +52,7 @@ search() {
         printf '    search -w github.com rust terminal tools\n'
         [[ $# -eq 0 ]] && return 1 || return 0
     fi
+    _astro_require ddgr || return 127
     ddgr "$@"
 }
 
@@ -50,6 +73,7 @@ yt() {
         [[ $# -eq 0 ]] && return 1 || return 0
     fi
 
+    _astro_require yt-dlp fzf chafa curl mpv || return 127
     local query="$*"
     local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/astro-yt"
     mkdir -p "$cache_dir"
@@ -103,7 +127,7 @@ spotify() {
         printf '    spotify\n'
         return 0
     fi
-    (flatpak run com.spotify.Client "$@" >/dev/null 2>&1 &)
+    _astro_launch_flatpak spotify Spotify "$@"
 }
 
 # --- GDM Lock Screen Wallpaper Manager ---
@@ -125,29 +149,52 @@ lockwall() {
 
 # --- Wrapper for astro-claude to also accept --h ---
 astro-claude() {
-    if [[ "${1:-}" == "--h" ]]; then
-        builtin command astro-claude --help
-        return 0
+    _astro_require astro-claude || return 127
+    if [[ ${1:-} == --h ]]; then shift; set -- --help "$@"; fi
+    if ! _astro_is_help_flag "${1:-}"; then
+        _astro_remind astro-claude 'Sign in through Claude Code if prompted.'
     fi
     builtin command astro-claude "$@"
 }
 
 # --- Wrapper for sofia to also accept --h ---
 sofia() {
-    if [[ "${1:-}" == "--h" ]]; then
-        builtin command sofia --help
-        return 0
+    _astro_require sofia || return 127
+    if [[ ${1:-} == --h ]]; then shift; set -- --help "$@"; fi
+    if ! _astro_is_help_flag "${1:-}"; then
+        _astro_remind sofia 'For GitHub features, sign in with gh auth login --web if needed.'
     fi
     builtin command sofia "$@"
 }
 
 # --- Wrapper for spotdl to also accept --h ---
 spotdl() {
-    if [[ "${1:-}" == "--h" ]]; then
-        builtin command spotdl --help
-        return 0
+    _astro_require spotdl || return 127
+    if [[ ${1:-} == --h ]]; then shift; set -- --help "$@"; fi
+    if ! _astro_is_help_flag "${1:-}"; then
+        _astro_remind spotdl 'For private Spotify content, use spotdl --user-auth to sign in through your browser.'
     fi
     builtin command spotdl "$@"
+}
+
+_astro_agy_auth() {
+    local cli=$1 rc
+    if "$cli" login --status >/dev/null 2>&1; then return 0; else rc=$?; fi
+    if [[ $rc != 1 || ! -t 0 || ! -t 2 ]]; then
+        echo 'Antigravity needs sign-in. Run agy login or agy login --no-browser in a terminal.' >&2
+        return "$rc"
+    fi
+    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} && -z ${SSH_CONNECTION:-} ]] && _astro_binary xdg-open >/dev/null; then
+        echo 'Sign in to Antigravity in your browser. If it does not open, run agy login --no-browser.' >&2
+        "$cli" login >&2 || return $?
+    else
+        echo 'Open the Antigravity sign-in link in a browser and follow the instructions.' >&2
+        "$cli" login --no-browser >&2 || return $?
+    fi
+    "$cli" login --status >/dev/null 2>&1 || {
+        echo 'Sign-in incomplete. Retry with agy login.' >&2
+        return 1
+    }
 }
 
 # --- agy: Antigravity AI Inline Normal-Terminal Command (with on/off toggle) ---
@@ -162,8 +209,11 @@ agy() {
         current_state=$(<"$state_file")
     fi
 
-    local status_badge
-    if [[ "$current_state" == "off" ]]; then
+    local status_badge cli
+    cli=$(_astro_binary agy) || cli=''
+    if [[ -z $cli ]]; then
+        status_badge='Not installed. Run astro-install-agy'
+    elif [[ "$current_state" == "off" ]]; then
         status_badge='\033[1;31m● OFF\033[0m'
     else
         status_badge='\033[1;32m● ON (Normal Terminal Mode)\033[0m'
@@ -175,63 +225,68 @@ agy() {
         printf '\033[1;36m│\033[0m  \033[1;35magy\033[0m — Antigravity AI in Your Normal Terminal (No Fullscreen TUI)   \033[1;36m│\033[0m\n'
         printf '\033[1;36m╰──────────────────────────────────────────────────────────────────────╯\033[0m\n'
         printf '  \033[1;33mStatus:\033[0m  %b\n\n' "$status_badge"
+        if [[ $# == 0 && -n $cli && $current_state != off ]]; then
+            echo '  Run agy on to check sign-in and open your browser if needed.'
+        fi
         printf '  \033[1;33mUsage:\033[0m   agy "<question or task>"     Get AI output directly in terminal\n'
         printf '           agy on                       Turn ON Antigravity terminal command\n'
         printf '           agy off                      Turn OFF Antigravity terminal command\n'
         printf '           agy status                   Check whether Antigravity is ON or OFF\n'
         printf '           agy -c "<follow-up>"         Continue your last conversation inline\n'
+        printf '           agy login                    Sign in using your browser (or --no-browser)\n'
+        printf '           agy logout                   Sign out of Antigravity\n'
         printf '           agy tui                      Open original fullscreen TUI (optional)\n'
         printf '  \033[1;33mFlags:\033[0m   -h, --h, --help              Show this help message\n\n'
         printf '  \033[1;32mExamples:\033[0m\n'
         printf '    agy on\n'
-        printf '    agy "how to create 10 file using bash scription"\n'
+        printf '    agy "How do I create 10 files in Bash?"\n'
         printf '    agy -c "now show how to delete them safely"\n'
         printf '    agy off\n'
         return 0
     fi
 
-    # Handle on / off / status / tui subcommands
     case "${1:-}" in
-        on|enable|start)
-            printf 'on' > "$state_file"
-            printf '\033[1;32m✦ Antigravity CLI is now ON\033[0m (Normal Terminal Mode)\n'
-            printf '  Ask anything inline: \033[1;36magy "how to create 10 file using bash scription"\033[0m\n'
-            return 0
-            ;;
         off|disable|stop)
-            printf 'off' > "$state_file"
+            printf 'off' > "$state_file" || return 1
             # Disable future requests without terminating other sessions.
             printf '\033[1;31m✦ Antigravity CLI is now OFF\033[0m\n'
             printf '  Run \033[1;32magy on\033[0m anytime to enable it again.\n'
             return 0
             ;;
         status)
+            if [[ -n $cli && $current_state != off ]] && ! "$cli" login --status >/dev/null 2>&1; then
+                status_badge='Sign-in required. Run agy login'
+            fi
             printf '  \033[1;33mAntigravity Status:\033[0m %b\n' "$status_badge"
             return 0
             ;;
-        tui|--tui)
-            if [[ "$current_state" == "off" ]]; then
-                printf '\033[1;31m◈ Antigravity is currently OFF.\033[0m Run \033[1;32magy on\033[0m first to enable it.\n'
-                return 1
-            fi
-            shift
-            builtin command agy "$@"
-            return $?
-            ;;
     esac
-
-    # Block execution when turned OFF
-    if [[ "$current_state" == "off" ]]; then
-        printf '\033[1;31m◈ Antigravity is currently OFF.\033[0m Run \033[1;32magy on\033[0m to turn it on.\n'
+    if [[ -z $cli ]]; then
+        echo 'Antigravity CLI is missing. Run astro-install-agy, then retry.' >&2
+        return 127
+    fi
+    case "$1" in
+        on|enable|start)
+            _astro_agy_auth "$cli" || return $?
+            printf 'on' > "$state_file" || return 1
+            echo 'Antigravity CLI is ON and signed in.'
+            return 0 ;;
+        login|logout|--version|-v|update|install|changelog)
+            "$cli" "$@"
+            return $? ;;
+    esac
+    if [[ "$current_state" == off ]]; then
+        echo 'Antigravity is OFF. Run agy on to enable it.' >&2
         return 1
     fi
-
-    # Pass native management subcommands directly to the underlying agy binary
-    case "${1:-}" in
-        acp|agent|agents|changelog|install|mcp|mic-serve|models|plugin|plugins|remote-control|update|--version|-v)
-            builtin command agy "$@"
-            return $?
-            ;;
+    case "$1" in
+        acp|agent|agents|agentview|conversations|mcp|mic-serve|models|plugin|plugins|remote-control|server|usage)
+            "$cli" "$@"
+            return $? ;;
+    esac
+    _astro_agy_auth "$cli" || return $?
+    case "$1" in
+        tui|--tui) shift; "$cli" "$@"; return $? ;;
     esac
 
     # Separate optional CLI flags from the prompt text so everything runs inline with -p
@@ -268,18 +323,20 @@ agy() {
 
     local prompt_text="${prompt_words[*]}"
     if [[ -z "$prompt_text" ]]; then
-        builtin command agy -p "${agy_flags[@]}"
+        "$cli" "${agy_flags[@]}" -p
     else
-        builtin command agy -p "${agy_flags[@]}" "$prompt_text"
+        "$cli" "${agy_flags[@]}" -p "$prompt_text"
     fi
 }
 
 # --- Universal Desktop & Flatpak Application Launchers ---
 _astro_launch_flatpak() {
     local cmd_name="$1"
-    local app_id="$2"
-    local app_title="$3"
-    shift 3
+    local app_id app_title="$2"
+    shift 2
+    [[ $cmd_name != whatsapp ]] || cmd_name=whatsie
+    app_id=$(awk -v name="$cmd_name" '$1 == name {print $2; exit}' "$ASTRO_ROOT/config/apps.txt") || return 1
+    [[ -n $app_id ]] || return 1
     if _astro_is_help_flag "${1:-}"; then
         printf '\033[1;36m╭──────────────────────────────────────────────────────────────╮\033[0m\n'
         printf '\033[1;36m│\033[0m  \033[1;35m%-12s\033[0m — Launch %-37s \033[1;36m│\033[0m\n' "$cmd_name" "$app_title"
@@ -289,23 +346,48 @@ _astro_launch_flatpak() {
         printf '  \033[1;33mFlags:\033[0m   -h, --h, --help    Show this help message\n'
         return 0
     fi
-    (flatpak run "$app_id" "$@" >/dev/null 2>&1 &)
+    local native
+    native=$(_astro_binary "$cmd_name") || native=''
+    if [[ $cmd_name == chrome && -z $native ]]; then native=$(_astro_binary google-chrome) || native=''; fi
+    if [[ -z $native ]]; then
+        _astro_require flatpak || return 127
+        if ! flatpak info "$app_id" >/dev/null 2>&1; then
+            local answer
+            echo "$app_title is missing. Run havik-apps $cmd_name to install it." >&2
+            [[ -t 0 && -t 2 ]] || return 127
+            printf 'Install from Flathub for this user now? [y/N] ' >&2
+            IFS= read -r answer || return 1
+            case "$answer" in
+                y|Y|yes|YES) "$ASTRO_ROOT/bin/havik-apps" "$cmd_name" || return $? ;;
+                *) return 127 ;;
+            esac
+        fi
+    fi
+    case "$app_id" in
+        com.spotify.Client|com.discordapp.Discord|com.protonvpn.www|com.ktechpit.whatsie|com.stremio.Stremio)
+            _astro_remind "$app_id" "Complete sign-in in $app_title if prompted." ;;
+    esac
+    if [[ -n $native ]]; then
+        ("$native" "$@" >/dev/null &)
+    else
+        (flatpak run "$app_id" "$@" >/dev/null &)
+    fi
 }
 
-chrome()        { _astro_launch_flatpak "chrome"    "com.google.Chrome"                  "Google Chrome Browser"          "$@"; }
-google-chrome() { _astro_launch_flatpak "chrome"    "com.google.Chrome"                  "Google Chrome Browser"          "$@"; }
-brave()         { _astro_launch_flatpak "brave"     "com.brave.Browser"                  "Brave Web Browser"              "$@"; }
-discord()       { _astro_launch_flatpak "discord"   "com.discordapp.Discord"             "Discord Desktop Client"         "$@"; }
-vlc()           { _astro_launch_flatpak "vlc"       "org.videolan.VLC"                   "VLC Media Player"               "$@"; }
-obs()           { _astro_launch_flatpak "obs"       "com.obsproject.Studio"              "OBS Studio"                     "$@"; }
-stremio()       { _astro_launch_flatpak "stremio"   "com.stremio.Stremio"                "Stremio Media Center"           "$@"; }
-protonvpn()     { _astro_launch_flatpak "protonvpn" "com.protonvpn.www"                  "Proton VPN Client"              "$@"; }
-whatsie()       { _astro_launch_flatpak "whatsie"   "com.ktechpit.whatsie"               "Whatsie (WhatsApp Client)"      "$@"; }
-whatsapp()      { _astro_launch_flatpak "whatsapp"  "com.ktechpit.whatsie"               "Whatsie (WhatsApp Client)"      "$@"; }
-bottles()       { _astro_launch_flatpak "bottles"   "com.usebottles.bottles"             "Bottles Wine Manager"           "$@"; }
-flatseal()      { _astro_launch_flatpak "flatseal"  "com.github.tchx84.Flatseal"         "Flatseal Permissions Manager"   "$@"; }
-bazaar()        { _astro_launch_flatpak "bazaar"    "io.github.kolunmi.Bazaar"           "Bazaar App Store"               "$@"; }
-notes()         { _astro_launch_flatpak "notes"     "io.github.nuttyartist.notes"        "Notes Desktop App"              "$@"; }
+chrome()        { _astro_launch_flatpak "chrome" "Google Chrome Browser"          "$@"; }
+google-chrome() { _astro_launch_flatpak "chrome" "Google Chrome Browser"          "$@"; }
+brave()         { _astro_launch_flatpak "brave" "Brave Web Browser"              "$@"; }
+discord()       { _astro_launch_flatpak "discord" "Discord Desktop Client"         "$@"; }
+vlc()           { _astro_launch_flatpak "vlc" "VLC Media Player"               "$@"; }
+obs()           { _astro_launch_flatpak "obs" "OBS Studio"                     "$@"; }
+stremio()       { _astro_launch_flatpak "stremio" "Stremio Media Center"           "$@"; }
+protonvpn()     { _astro_launch_flatpak "protonvpn" "Proton VPN Client"              "$@"; }
+whatsie()       { _astro_launch_flatpak "whatsie" "Whatsie (WhatsApp Client)"      "$@"; }
+whatsapp()      { _astro_launch_flatpak "whatsapp" "Whatsie (WhatsApp Client)"      "$@"; }
+bottles()       { _astro_launch_flatpak "bottles" "Bottles Wine Manager"           "$@"; }
+flatseal()      { _astro_launch_flatpak "flatseal" "Flatseal Permissions Manager"   "$@"; }
+bazaar()        { _astro_launch_flatpak "bazaar" "Bazaar App Store"               "$@"; }
+notes()         { _astro_launch_flatpak "notes" "Notes Desktop App"              "$@"; }
 
 # --- Code / VS Code / Antigravity IDE Launcher ---
 antigravity() {
@@ -323,11 +405,8 @@ antigravity() {
         ("$HOME/.local/opt/antigravity/antigravity" "$@" >/dev/null 2>&1 &)
     elif [[ -x "/usr/bin/code" ]]; then
         (/usr/bin/code "$@" >/dev/null 2>&1 &)
-    elif flatpak info com.visualstudio.code >/dev/null 2>&1; then
-        (flatpak run com.visualstudio.code "$@" >/dev/null 2>&1 &)
     else
-        printf '\033[1;31mError:\033[0m Neither Antigravity nor VS Code was found.\n'
-        return 1
+        _astro_launch_flatpak code "Visual Studio Code" "$@"
     fi
 }
 
@@ -339,7 +418,7 @@ code() {
         fi
         (/usr/bin/code "$@" >/dev/null 2>&1 &)
     elif flatpak info com.visualstudio.code >/dev/null 2>&1; then
-        _astro_launch_flatpak "code" "com.visualstudio.code" "Visual Studio Code" "$@"
+        _astro_launch_flatpak "code" "Visual Studio Code" "$@"
     else
         antigravity "$@"
     fi
@@ -359,6 +438,7 @@ open() {
         printf '  \033[1;32mExample:\033[0m open .               (opens current folder in Files)\n'
         return 0
     fi
+    _astro_require xdg-open || return 127
     (xdg-open "${1:-.}" >/dev/null 2>&1 &)
 }
 
@@ -388,6 +468,7 @@ cmd() {
     fi
 
     local selected selected_cmd
+    _astro_require fzf || return 127
     selected=$("$ASTRO_ROOT/bin/astro-cmd-db" --list | fzf \
         --query="${*:-}" \
         --height=85% \
@@ -527,6 +608,7 @@ ff() {
         return 0
     fi
     local file
+    _astro_require fzf || return 127
     file=$(find . -maxdepth 4 -not -path '*/.*' -type f 2>/dev/null | fzf \
         --query="${*:-}" \
         --preview='bat --color=always --style=numbers --line-range=:200 {} 2>/dev/null || cat {}' \
@@ -548,6 +630,7 @@ fcd() {
         return 0
     fi
     local dir
+    _astro_require fzf || return 127
     dir=$(find "${1:-.}" -maxdepth 4 -not -path '*/.*' -type d 2>/dev/null | fzf \
         --preview='ls -la --color=always {} 2>/dev/null' \
         --preview-window='right:50%:border-left' \
@@ -612,12 +695,17 @@ extract() {
         *.tar.xz|*.txz)   tar xJf "$1"   ;;
         *.tar.zst)        tar --zstd -xf "$1" ;;
         *.bz2)            bunzip2 "$1"   ;;
-        *.rar)            unrar x "$1"   ;;
+        *.rar)
+            if _astro_binary unrar >/dev/null; then unrar x "$1"
+            elif _astro_binary unrar-free >/dev/null; then unrar-free -x "$1"
+            else echo 'Install unrar or unrar-free to extract RAR files.' >&2; return 127; fi ;;
         *.gz)             gunzip "$1"    ;;
         *.tar)            tar xf "$1"    ;;
         *.zip)            unzip "$1"     ;;
         *.Z)              uncompress "$1";;
-        *.7z)             7z x "$1"      ;;
+        *.7z)
+            if _astro_binary 7zz >/dev/null; then 7zz x "$1"
+            else _astro_require 7z || return 127; 7z x "$1"; fi ;;
         *.xz)             unxz "$1"      ;;
         *.zst)            unzstd "$1"    ;;
         *)                printf '\033[1;31mError:\033[0m Cannot extract "%s" (unknown format).\n' "$1"; return 1 ;;
@@ -634,6 +722,7 @@ ports() {
         printf '  \033[1;33mFlags:\033[0m   -h, --h, --help    Show this help message\n'
         return 0
     fi
+    _astro_require ss || return 127
     ss -tulanp
 }
 

@@ -19,7 +19,7 @@ yes_no() {
     case $choice in y|yes) choice=yes ;; *) choice=no ;; esac
 }
 banner() {
-    printf '\n%sHavikShell%s   /   Setup   /   1.0.0\n' "$accent" "$plain"
+    printf '\n%sHavikShell%s   /   Setup   /   1.1.0\n' "$accent" "$plain"
     printf '%s\n' '──────────────────────────────────────────────────────'
     printf 'System   %s · %s\n' "$distro" "$(uname -m)"
     printf 'Setup    %s\n' "$manager"
@@ -69,7 +69,7 @@ customize() {
     fi
     printf '\n%s3 / Personal tools%s\n' "$accent" "$plain"
     echo 'Download verified tools into your home folder for the Starship prompt,'
-    echo 'command correction, fuzzy search, navigation and the icon font.'
+    echo 'command correction, fuzzy search, navigation, Antigravity CLI, Sofia and the icon font.'
     echo 'Choose no to use only tools already on your system.'
     yes_no 'Download the personal toolkit?' yes
     downloads=$choice
@@ -105,7 +105,7 @@ review() {
     echo '  Install folder     ~/.local/share/astro-shell/'
     echo 'Starship shows the current folder and Git branch. Ctrl+G finds commands.'
     if [[ $downloads == yes ]]; then
-        echo 'Personal downloads come from GitHub and are checked before use.'
+        echo 'Downloads include verified GitHub tools, Google Antigravity CLI and Sofia via pipx.'
         if [[ $appearance == yes && $(uname -m) == x86_64 ]]; then
             echo 'Compatible desktops also receive UApp, a graphical app installer.'
         fi
@@ -113,7 +113,7 @@ review() {
     if [[ $appearance == yes ]]; then
         echo 'Ptyxis preferences are backed up before applying the font and dark colors.'
     fi
-    if [[ $media == yes ]]; then echo 'Video tools may add a large download.'; fi
+    if [[ $media == yes ]]; then echo 'Media includes Flatpak and FFmpeg. Personal downloads also add spotDL via pipx.'; fi
     echo 'One line is added to each selected startup file. Existing files are backed up.'
     if [[ $packages == yes ]]; then
         echo "Package installation uses $admin. Removing HavikShell keeps system packages."

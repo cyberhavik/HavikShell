@@ -15,16 +15,16 @@
 
 ## 🚀 Install
 
-**🧳 [Run the portable installer](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/HavikShell-1.0.0-x86_64.run)** on an x86-64 Linux desktop.
+**🧳 [Run the portable installer](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/HavikShell-1.1.0-x86_64.run)** on an x86-64 Linux desktop.
 
-**🖥️ Desktop packages for x86-64** &nbsp; [DEB](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup_1.0.0_amd64.deb) · [RPM](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup-1.0.0-1.x86_64.rpm) · [Arch](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/havikshell-setup-1.0.0-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/cyberhavik/HavikShell/releases/download/v1.0.0/HavikShell-1.0.0-x86_64.AppImage) · [How to install](docs/installation.md#desktop)
+**🖥️ Desktop packages for x86-64** &nbsp; [DEB](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup_1.1.0_amd64.deb) · [RPM](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup-1.1.0-1.x86_64.rpm) · [Arch](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/havikshell-setup-1.1.0-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/cyberhavik/HavikShell/releases/download/v1.1.0/HavikShell-1.1.0-x86_64.AppImage) · [How to install](docs/installation.md#desktop)
 
 Open **HavikShell Setup**, choose **Default** and review the plan before clicking **Install**.
 
 **⌨️ Terminal setup** &nbsp; Run this in your Linux terminal as a regular user. You’ll need Bash, curl, tar and gzip.
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/cyberhavik/HavikShell/v1.0.0/bootstrap.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/cyberhavik/HavikShell/v1.1.0/bootstrap.sh)"
 ```
 
 Choose <kbd>Enter</kbd> for **Default**, <kbd>2</kbd> for **Custom**, or <kbd>3</kbd> for the [Developer preset](profiles/developer/README.md). Review the plan, then press <kbd>Enter</kbd> to install.

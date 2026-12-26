@@ -13,6 +13,7 @@ if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-dumb} != dumb ]]; then
 fi
 mode=ask
 dry=no
+apps=no
 desktop_plan=()
 # The desktop client reviews these same validated choices with --dry-run first.
 if [[ ${1:-} == --gui ]]; then
@@ -28,11 +29,13 @@ fi
 for arg in "$@"; do
     case $arg in
         --default|--custom|--developer|--portable|--no-deps) mode=${arg#--} ;;
+        --apps) apps=yes ;;
         --dry-run) dry=yes ;;
-        --help|-h) echo 'Usage: bash install.sh [--default | --custom | --developer | --portable | --no-deps] [--dry-run]'
+        --help|-h) echo 'Usage: bash install.sh [--default | --custom | --developer | --portable | --no-deps] [--apps] [--dry-run]'
             echo 'No options opens the wizard. --default installs without prompting.'
             echo '--developer selects Developer Personal Config and asks for confirmation.'
             echo '--portable skips the package manager. --no-deps also skips all downloads.'
+            echo '--apps also installs the desktop app collection from Flathub.'
             echo '--dry-run shows the plan without making changes.'; exit 0 ;;
         *) echo "Unknown option $arg. Use --help." >&2; exit 2 ;;
     esac
@@ -69,13 +72,18 @@ case $mode in
     no-deps) packages=no; media=no; appearance=no; downloads=no ;;
 esac
 fi
+if [[ $downloads != yes ]]; then apps=no; fi
 review
+if [[ $apps == yes ]]; then
+    echo 'Desktop apps from Flathub (large download, user installation):'
+    "$src/bin/havik-apps" --list
+fi
 if [[ $dry == yes ]]; then echo 'Preview only. Nothing changed.'; exit 0; fi
 if [[ $confirm == yes ]]; then
     yes_no 'Ready to install?' yes
     if [[ $choice == no ]]; then echo 'Cancelled. Nothing installed.'; exit 0; fi
 fi
-export media appearance
+export media appearance apps
 if [[ -e $target && ! -f $target/.managed || -L $target ]]; then
     echo "Refusing to replace unmanaged $target" >&2; exit 1
 fi
@@ -105,6 +113,9 @@ ln -s u-streamgoat "$stage/bin/streamgoat"
 if ! command -v bat >/dev/null && command -v batcat >/dev/null; then
     ln -s "$(command -v batcat)" "$stage/bin/bat"
 fi
+# Preserve a managed, possibly self-updated CLI even on offline reinstalls.
+if [[ -x $target/bin/agy ]]; then cp -p "$target/bin/agy" "$stage/bin/"; fi
+export PATH="$HOME/.local/bin:$PATH"
 if [[ $downloads == yes ]]; then
     (cd "$stage"; bash "$src/assets.sh" "${shells[@]}")
 elif [[ -f $target/.managed ]]; then
@@ -113,6 +124,9 @@ elif [[ -f $target/.managed ]]; then
     done
     if [[ -d $target/plugins ]]; then cp -R "$target/plugins" "$stage/"; fi
     if [[ -d $target/fonts ]]; then cp -R "$target/fonts" "$stage/"; fi
+fi
+if [[ $apps == yes ]]; then
+    "$stage/bin/havik-apps" --all || echo 'Some desktop apps were skipped. Retry with havik-apps --all.' >&2
 fi
 echo 'Step 3 of 3 · Saving backups and connecting your shells'
 backup=$(mktemp -d "$state/backup.XXXXXXXX")
